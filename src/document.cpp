@@ -144,7 +144,7 @@ Page* Document::getNextRawPage(const Request& request)
         memset(planes[i], 0, planeSize);
     }
     while (clippingY) {
-        if (cupsRasterReadPixels(_raster, line, lineSize) < 1) {
+        if (cupsRasterReadPixels(_raster, line, header.cupsBytesPerLine) < 1) {
             ERRORMSG(_("Cannot read pixel line"));
             for (unsigned int i=0; i < colors; i++)
                 delete[] planes[i];
@@ -152,23 +152,22 @@ Page* Document::getNextRawPage(const Request& request)
             delete page;
             return NULL;
         }
-        clippingY--;
+        clippingY -= colors;
     }
 
     // Load the bitmap
     while (pageHeight && documentHeight) {
-        for (unsigned int i=0; i < colors; i++) {
-            if (cupsRasterReadPixels(_raster, line, lineSize) < 1) {
-                ERRORMSG(_("Cannot read pixel line"));
-                for (unsigned int j=0; j < colors; j++)
-                    delete[] planes[j];
-                delete[] line;
-                delete page;
-                return NULL;
-            }
-            memcpy(planes[i] + index + marginWidthInB, line + clippingX, 
-                bytesToCopy);
+        if (cupsRasterReadPixels(_raster, line, header.cupsBytesPerLine) < 1) {
+            ERRORMSG(_("Cannot read pixel line"));
+            for (unsigned int j=0; j < colors; j++)
+                delete[] planes[j];
+            delete[] line;
+            delete page;
+            return NULL;
         }
+        for (unsigned int i=0; i < colors; i++)
+            memcpy(planes[i] + index + marginWidthInB, line + i * lineSize +
+                clippingX, bytesToCopy);
         index += pageWidthInB;
         pageHeight--;
         documentHeight--;
@@ -177,7 +176,7 @@ Page* Document::getNextRawPage(const Request& request)
     // Finish to clip vertically the document
     documentHeight *= colors;
     while (documentHeight) {
-        if (cupsRasterReadPixels(_raster, line, lineSize) < 1) {
+        if (cupsRasterReadPixels(_raster, line, header.cupsBytesPerLine) < 1) {
             ERRORMSG(_("Cannot read pixel line"));
             for (unsigned int j=0; j < colors; j++)
                 delete[] planes[j];
@@ -185,7 +184,7 @@ Page* Document::getNextRawPage(const Request& request)
             delete page;
             return NULL;
         }
-        documentHeight--;
+        documentHeight -= colors;
     }
     _currentPage++;
 
