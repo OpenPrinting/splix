@@ -6,6 +6,7 @@
 #
 
 SOURCE		:= samsung.drv.in dell.drv.in xerox.drv.in lexmark.drv.in toshiba.drv.in hp.drv.in
+DEFS		:= $(wildcard *.defs)
 DRVS		:= samsung.drv dell.drv xerox.drv lexmark.drv toshiba.drv hp.drv
 HP		:= laser10x laser13x las100x las11xx ljM433 ljM436
 DELL		:= 1100 1110
@@ -46,18 +47,15 @@ printCmd        = $(if $(filter $(V),1),,$(shell echo "@echo \"    $(1)\""))
 all:
 
 .PHONY: drv
-drv: $(SOURCE)
-	./compile.sh samsung.drv.in drv
-	./compile.sh dell.drv.in drv
-	./compile.sh xerox.drv.in drv
-	./compile.sh lexmark.drv.in drv
-	./compile.sh toshiba.drv.in drv
-	./compile.sh hp.drv.in drv
+drv: $(DRVS)
+
+%.drv: %.drv.in $(DEFS)
+	./compile.sh $< drv
 
 .PHONY: ppd
 ppd: $(DRIVER) $(LANGDRIVERSEXT)
 
-$(DRIVER): $(SOURCE)
+$(DRIVER): $(SOURCE) $(DEFS)
 	./compile.sh samsung.drv.in -I . -d ./
 	./compile.sh dell.drv.in -I . -d ./
 	./compile.sh xerox.drv.in -I . -d ./
@@ -65,7 +63,7 @@ $(DRIVER): $(SOURCE)
 	./compile.sh toshiba.drv.in -I . -d ./
 	./compile.sh hp.drv.in -I . -d ./
 
-$(LANGDRIVERSEXT): $(SOURCE) $(patsubst %, $(PODIR)/%.$(POEXT), $(LANGUAGES))
+$(LANGDRIVERSEXT): $(SOURCE) $(DEFS) $(patsubst %, $(PODIR)/%.$(POEXT), $(LANGUAGES))
 	lang=$(patsubst $(MASTERDRIVER)%.$(DRIVERSEXT),%, $@); \
 	./compile.sh samsung.drv.in -l $$lang -c ${PODIR}/$$lang.${POEXT} -d ${PODIR}/$$lang; \
 	for filename in ${SAMSUNG}; do \
@@ -116,8 +114,8 @@ cmd_install_toshiba	= INSTALL           Toshiba PPD files
 cmd_install_hp		= INSTALL           HP PPD files
 cmd_install_drv		= INSTALL           DRV files
 .PHONY: install
-install:
 ifneq  ($(DRV_ONLY),1)
+install: ppd
 	$(call printCmd, $(cmd_install_samsung))
 	$(Q)install -d -m 755 ${DESTDIR}${CUPSPPD}/samsung
 	$(Q)for filename in ${SAMSUNG}; do \
@@ -167,6 +165,7 @@ ifneq  ($(DRV_ONLY),1)
 		done; \
 	done;
 else
+install: drv
 	$(call printCmd, $(cmd_install_drv))
 	$(Q)install -d -m 755 ${DESTDIR}${CUPSDRV}
 	$(Q)for filename in ${DRVS}; do \

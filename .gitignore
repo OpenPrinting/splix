@@ -9,4 +9,5 @@ gmon.out
 .defs.mk
 optimized
 ppd/*.drv
+ppd/*.ppd
 tmp
