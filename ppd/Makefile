@@ -6,6 +6,7 @@
 #
 
 SOURCE		:= samsung.drv.in dell.drv.in xerox.drv.in lexmark.drv.in toshiba.drv.in hp.drv.in
+DEFS		:= $(wildcard *.defs)
 DRVS		:= samsung.drv dell.drv xerox.drv lexmark.drv toshiba.drv hp.drv
 HP		:= laser10x laser13x las100x las11xx ljM433 ljM436
 DELL		:= 1100 1110
@@ -36,28 +37,23 @@ DRIVERS		:= $(DELL) $(SAMSUNG) $(XEROX) $(LEXMARK) $(TOSHIBA) $(HP)
 
 # === DON'T CHANGE ANYTHING AFTER THIS MESSAGE ====
 
-MASTERDRIVER	:= $(shell echo "${DRIVERS}" | awk '{ print $$1 }')
-DRIVER		:= $(MASTERDRIVER).$(DRIVERSEXT)
-LANGDRIVERS	:= $(foreach name, $(LANGUAGES), $(MASTERDRIVER)$(name))
-LANGDRIVERSEXT	:= $(addsuffix .$(DRIVERSEXT), $(LANGDRIVERS))
+PPDS		:= $(addsuffix .$(DRIVERSEXT), $(DRIVERS))
+LANGPPDS	:= $(foreach lang, $(LANGUAGES), $(addsuffix $(lang).$(DRIVERSEXT), $(DRIVERS)))
 printCmd        = $(if $(filter $(V),1),,$(shell echo "@echo \"    $(1)\""))
 
 
 all:
 
 .PHONY: drv
-drv: $(SOURCE)
-	./compile.sh samsung.drv.in drv
-	./compile.sh dell.drv.in drv
-	./compile.sh xerox.drv.in drv
-	./compile.sh lexmark.drv.in drv
-	./compile.sh toshiba.drv.in drv
-	./compile.sh hp.drv.in drv
+drv: $(DRVS)
+
+%.drv: %.drv.in $(DEFS) compile.sh
+	./compile.sh $< drv
 
 .PHONY: ppd
-ppd: $(DRIVER) $(LANGDRIVERSEXT)
+ppd: $(PPDS) $(LANGPPDS)
 
-$(DRIVER): $(SOURCE)
+$(addsuffix .%, $(DRIVERS)): $(SOURCE) $(DEFS) compile.sh
 	./compile.sh samsung.drv.in -I . -d ./
 	./compile.sh dell.drv.in -I . -d ./
 	./compile.sh xerox.drv.in -I . -d ./
@@ -65,42 +61,45 @@ $(DRIVER): $(SOURCE)
 	./compile.sh toshiba.drv.in -I . -d ./
 	./compile.sh hp.drv.in -I . -d ./
 
-$(LANGDRIVERSEXT): $(SOURCE) $(patsubst %, $(PODIR)/%.$(POEXT), $(LANGUAGES))
-	lang=$(patsubst $(MASTERDRIVER)%.$(DRIVERSEXT),%, $@); \
-	./compile.sh samsung.drv.in -l $$lang -c ${PODIR}/$$lang.${POEXT} -d ${PODIR}/$$lang; \
-	for filename in ${SAMSUNG}; do \
-		recode utf8..latin1 ${PODIR}/$$lang/$$filename.${DRIVERSEXT}; \
-		mv ${PODIR}/$$lang/$$filename.${DRIVERSEXT} $$filename$$lang.${DRIVERSEXT}; \
+define lang_ppd_rule
+$(addsuffix $(1).%, $(DRIVERS)): $(SOURCE) $(DEFS) compile.sh $(PODIR)/$(1).$(POEXT)
+	./compile.sh samsung.drv.in -l $(1) -c $(PODIR)/$(1).$(POEXT) -d $(PODIR)/$(1); \
+	for filename in $(SAMSUNG); do \
+		recode utf8..latin1 $(PODIR)/$(1)/$$$$filename.$(DRIVERSEXT); \
+		mv $(PODIR)/$(1)/$$$$filename.$(DRIVERSEXT) $$$${filename}$(1).$(DRIVERSEXT); \
 	done; \
-	./compile.sh xerox.drv.in -l $$lang -c ${PODIR}/$$lang.${POEXT} -d ${PODIR}/$$lang; \
-	for filename in ${XEROX}; do \
-		recode utf8..latin1 ${PODIR}/$$lang/$$filename.${DRIVERSEXT}; \
-		mv ${PODIR}/$$lang/$$filename.${DRIVERSEXT} $$filename$$lang.${DRIVERSEXT}; \
+	./compile.sh xerox.drv.in -l $(1) -c $(PODIR)/$(1).$(POEXT) -d $(PODIR)/$(1); \
+	for filename in $(XEROX); do \
+		recode utf8..latin1 $(PODIR)/$(1)/$$$$filename.$(DRIVERSEXT); \
+		mv $(PODIR)/$(1)/$$$$filename.$(DRIVERSEXT) $$$${filename}$(1).$(DRIVERSEXT); \
 	done; \
-	./compile.sh dell.drv.in -l $$lang -c ${PODIR}/$$lang.${POEXT} -d ${PODIR}/$$lang; \
-	for filename in ${DELL}; do \
-		recode utf8..latin1 ${PODIR}/$$lang/$$filename.${DRIVERSEXT}; \
-		mv ${PODIR}/$$lang/$$filename.${DRIVERSEXT} $$filename$$lang.${DRIVERSEXT}; \
+	./compile.sh dell.drv.in -l $(1) -c $(PODIR)/$(1).$(POEXT) -d $(PODIR)/$(1); \
+	for filename in $(DELL); do \
+		recode utf8..latin1 $(PODIR)/$(1)/$$$$filename.$(DRIVERSEXT); \
+		mv $(PODIR)/$(1)/$$$$filename.$(DRIVERSEXT) $$$${filename}$(1).$(DRIVERSEXT); \
 	done; \
-	./compile.sh lexmark.drv.in -l $$lang -c ${PODIR}/$$lang.${POEXT} -d ${PODIR}/$$lang; \
-	for filename in ${LEXMARK}; do \
-		recode utf8..latin1 ${PODIR}/$$lang/$$filename.${DRIVERSEXT}; \
-		mv ${PODIR}/$$lang/$$filename.${DRIVERSEXT} $$filename$$lang.${DRIVERSEXT}; \
+	./compile.sh lexmark.drv.in -l $(1) -c $(PODIR)/$(1).$(POEXT) -d $(PODIR)/$(1); \
+	for filename in $(LEXMARK); do \
+		recode utf8..latin1 $(PODIR)/$(1)/$$$$filename.$(DRIVERSEXT); \
+		mv $(PODIR)/$(1)/$$$$filename.$(DRIVERSEXT) $$$${filename}$(1).$(DRIVERSEXT); \
 	done; \
-	./compile.sh toshiba.drv.in -l $$lang -c ${PODIR}/$$lang.${POEXT} -d ${PODIR}/$$lang; \
-	for filename in ${TOSHIBA}; do \
-		recode utf8..latin1 ${PODIR}/$$lang/$$filename.${DRIVERSEXT}; \
-		mv ${PODIR}/$$lang/$$filename.${DRIVERSEXT} $$filename$$lang.${DRIVERSEXT}; \
+	./compile.sh toshiba.drv.in -l $(1) -c $(PODIR)/$(1).$(POEXT) -d $(PODIR)/$(1); \
+	for filename in $(TOSHIBA); do \
+		recode utf8..latin1 $(PODIR)/$(1)/$$$$filename.$(DRIVERSEXT); \
+		mv $(PODIR)/$(1)/$$$$filename.$(DRIVERSEXT) $$$${filename}$(1).$(DRIVERSEXT); \
 	done; \
-	./compile.sh hp.drv.in -l $$lang -c ${PODIR}/$$lang.${POEXT} -d ${PODIR}/$$lang; \
-	for filename in ${HP}; do \
-		recode utf8..latin1 ${PODIR}/$$lang/$$filename.${DRIVERSEXT}; \
-		mv ${PODIR}/$$lang/$$filename.${DRIVERSEXT} $$filename$$lang.${DRIVERSEXT}; \
-	done;
+	./compile.sh hp.drv.in -l $(1) -c $(PODIR)/$(1).$(POEXT) -d $(PODIR)/$(1); \
+	for filename in $(HP); do \
+		recode utf8..latin1 $(PODIR)/$(1)/$$$$filename.$(DRIVERSEXT); \
+		mv $(PODIR)/$(1)/$$$$filename.$(DRIVERSEXT) $$$${filename}$(1).$(DRIVERSEXT); \
+	done
+endef
+
+$(foreach lang, $(LANGUAGES), $(eval $(call lang_ppd_rule,$(lang))))
 
 .PHONY: update
 update: $(patsubst %, $(PODIR)/%.$(POEXT), $(LANGUAGES))
-%.po: $(SOURCE)
+%.po: $(SOURCE) $(DEFS) compile.sh
 	./compile.sh samsung.drv.in lang $@
 	./compile.sh dell.drv.in lang $@
 	./compile.sh xerox.drv.in lang $@
@@ -116,11 +115,11 @@ cmd_install_toshiba	= INSTALL           Toshiba PPD files
 cmd_install_hp		= INSTALL           HP PPD files
 cmd_install_drv		= INSTALL           DRV files
 .PHONY: install
-install:
 ifneq  ($(DRV_ONLY),1)
+install: ppd
 	$(call printCmd, $(cmd_install_samsung))
 	$(Q)install -d -m 755 ${DESTDIR}${CUPSPPD}/samsung
-	$(Q)for filename in ${SAMSUNG}; do \
+	$(Q)set -e; for filename in ${SAMSUNG}; do \
 		install -m 644 $$filename.${DRIVERSEXT} ${DESTDIR}${CUPSPPD}/samsung;\
 		for lang in ${LANGUAGES}; do \
 			install -m 644 $$filename$$lang.${DRIVERSEXT} ${DESTDIR}${CUPSPPD}/samsung;\
@@ -128,7 +127,7 @@ ifneq  ($(DRV_ONLY),1)
 	done;
 	$(call printCmd, $(cmd_install_xerox))
 	$(Q)install -d -m 755 ${DESTDIR}${CUPSPPD}/xerox
-	$(Q)for filename in ${XEROX}; do \
+	$(Q)set -e; for filename in ${XEROX}; do \
 		install -m 644 $$filename.${DRIVERSEXT} ${DESTDIR}${CUPSPPD}/xerox;\
 		for lang in ${LANGUAGES}; do \
 			install -m 644 $$filename$$lang.${DRIVERSEXT} ${DESTDIR}${CUPSPPD}/xerox;\
@@ -136,7 +135,7 @@ ifneq  ($(DRV_ONLY),1)
 	done;
 	$(call printCmd, $(cmd_install_dell))
 	$(Q)install -d -m 755 ${DESTDIR}${CUPSPPD}/dell
-	$(Q)for filename in ${DELL}; do \
+	$(Q)set -e; for filename in ${DELL}; do \
 		install -m 644 $$filename.${DRIVERSEXT} ${DESTDIR}${CUPSPPD}/dell;\
 		for lang in ${LANGUAGES}; do \
 			install -m 644 $$filename$$lang.${DRIVERSEXT} ${DESTDIR}${CUPSPPD}/dell;\
@@ -144,7 +143,7 @@ ifneq  ($(DRV_ONLY),1)
 	done;
 	$(call printCmd, $(cmd_install_lexmark))
 	$(Q)install -d -m 755 ${DESTDIR}${CUPSPPD}/lexmark
-	$(Q)for filename in ${LEXMARK}; do \
+	$(Q)set -e; for filename in ${LEXMARK}; do \
 		install -m 644 $$filename.${DRIVERSEXT} ${DESTDIR}${CUPSPPD}/lexmark;\
 		for lang in ${LANGUAGES}; do \
 			install -m 644 $$filename$$lang.${DRIVERSEXT} ${DESTDIR}${CUPSPPD}/lexmark;\
@@ -152,7 +151,7 @@ ifneq  ($(DRV_ONLY),1)
 	done;
 	$(call printCmd, $(cmd_install_toshiba))
 	$(Q)install -d -m 755 ${DESTDIR}${CUPSPPD}/toshiba
-	$(Q)for filename in ${TOSHIBA}; do \
+	$(Q)set -e; for filename in ${TOSHIBA}; do \
 		install -m 644 $$filename.${DRIVERSEXT} ${DESTDIR}${CUPSPPD}/toshiba;\
 		for lang in ${LANGUAGES}; do \
 			install -m 644 $$filename$$lang.${DRIVERSEXT} ${DESTDIR}${CUPSPPD}/toshiba;\
@@ -160,16 +159,17 @@ ifneq  ($(DRV_ONLY),1)
 	done;
 	$(call printCmd, $(cmd_install_hp))
 	$(Q)install -d -m 755 ${DESTDIR}${CUPSPPD}/hp
-	$(Q)for filename in ${HP}; do \
+	$(Q)set -e; for filename in ${HP}; do \
 		install -m 644 $$filename.${DRIVERSEXT} ${DESTDIR}${CUPSPPD}/hp;\
 		for lang in ${LANGUAGES}; do \
 			install -m 644 $$filename$$lang.${DRIVERSEXT} ${DESTDIR}${CUPSPPD}/hp;\
 		done; \
 	done;
 else
+install: drv
 	$(call printCmd, $(cmd_install_drv))
 	$(Q)install -d -m 755 ${DESTDIR}${CUPSDRV}
-	$(Q)for filename in ${DRVS}; do \
+	$(Q)set -e; for filename in ${DRVS}; do \
 		install -m 644 $$filename ${DESTDIR}${CUPSDRV}/splix-$$filename;\
 		done;
 endif

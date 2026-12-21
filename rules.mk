@@ -25,7 +25,8 @@ install: $(rastertoqpdl_TARGET) $(pstoqpdl_TARGET)
 	$(call printCmd, $(cmd_install_ps))
 	$(Q)install -m 755 $(pstoqpdl_TARGET) $(DESTDIR)${CUPSFILTER}
 	$(Q)$(MAKE) --no-print-directory -C ppd install Q=$(Q) \
-		DESTDIR=$(abspath $(DESTDIR)) DISABLE_JBIG=$(DISABLE_JBIG)
+		DESTDIR=$(abspath $(DESTDIR)) DISABLE_JBIG=$(DISABLE_JBIG) \
+		DRV_ONLY=$(DRV_ONLY)
 	@echo ""
 	@echo "PLEASE INSTALL MANUALLY COLOR PROFILE FILES (CHECK INSTALL)"
 	@echo "             --- Everything is done! Have fun ---"
@@ -60,6 +61,14 @@ ppd:
 	@$(MAKE) --no-print-directory -C ppd/ ppd DISABLE_JBIG=$(DISABLE_JBIG)
 cleanppd:
 	@$(MAKE) --no-print-directory -C ppd/ distclean DISABLE_JBIG=$(DISABLE_JBIG)
+
+ifeq ($(DEFDONE),1)
+ifneq ($(DRV_ONLY),1)
+all debug optimized: ppd
+else
+all debug optimized: drv
+endif
+endif
 
 
 ifneq ($(DISABLE_JBIG),0)
