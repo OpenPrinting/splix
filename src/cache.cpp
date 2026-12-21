@@ -178,9 +178,14 @@ static void __manageMemoryCache(CacheEntry *entry)
                     nr -= 2;
                 break;
         }
-        if (nr <= _maxPagesInTable && _pages[nr-1]) {
-            if (_pages[nr-1]->isSwapped())
-                _pages[nr-1]->restoreIntoMemory();
+        // The main thread waits for a page which has been swapped to disk
+        if (_pageRequested && _pageRequested <= _maxPagesInTable &&
+            _pages[_pageRequested-1] && _pages[_pageRequested-1]->isSwapped())
+            nr = _pageRequested;
+        // Only a page swapped to disk is outside the memory list
+        if (nr <= _maxPagesInTable && _pages[nr-1] &&
+            _pages[nr-1]->isSwapped()) {
+            _pages[nr-1]->restoreIntoMemory();
             _pages[nr-1]->setNext(NULL);
             _pages[nr-1]->setPrevious(_inMemoryLast);
             if (_inMemoryLast) {
@@ -204,8 +209,8 @@ static void* _cacheControllerThread(void *_exitVar)
     bool whatToDo = true;
 
     DEBUGMSG(_("Cache controller thread loaded and is waiting for a job"));
-    while (!(*needToExit)) {
-        bool preloadPage = false;
+    while (true) {
+        bool preloadPage = false, waiting, cacheFull;
 
         // Waiting for a job
         _work--;
@@ -232,20 +237,30 @@ static void* _cacheControllerThread(void *_exitVar)
         /*
          * Check what action to do
          */
+        _waitingListLock.lock();
+        waiting = _waitingList != NULL;
+        _waitingListLock.unlock();
+        _pageTableLock.lock();
+        cacheFull = _pagesInMemory == CACHESIZE ||
+            _pagesInMemory == _pagesInTable;
+        // A page swapped to disk is needed by the main thread
+        if (_pageRequested && _pageRequested <= _maxPagesInTable &&
+            _pages[_pageRequested-1] && _pages[_pageRequested-1]->isSwapped())
+            cacheFull = false;
+        _pageTableLock.unlock();
+
         // Nothing?
-        if (!_waitingList && (_pagesInMemory == CACHESIZE || 
-            _pagesInMemory == _pagesInTable))
+        if (!waiting && cacheFull)
             continue;
         // new page to append and pages to preload?
         // Choose one action of them to do (and inverse the action to do at 
         // each loop)
-        if (_waitingList && !(_pagesInMemory == CACHESIZE || 
-            _pagesInMemory == _pagesInTable)) {
+        if (waiting && !cacheFull) {
             preloadPage = whatToDo;
             whatToDo = ~whatToDo;
         // One of the two thing to do
         } else
-            preloadPage = (_waitingList == NULL);
+            preloadPage = !waiting;
 
         /*
          * Preload a page
@@ -292,24 +307,24 @@ static void* _cacheControllerThread(void *_exitVar)
                     }
                 }
 
-                // Store the page in the table
+                // Store the page in the table. The lock is kept until the
+                // entry is handed over: once it is unlocked, the main thread
+                // can take the page and free the entry.
                 _pages[entry->page()->pageNr() - 1] = entry;
+                _pagesInTable++;
+
+                // Does the main thread needs this page?
+                if (_pageRequested == entry->page()->pageNr()) {
+                    entry->setNext(NULL);
+                    entry->setPrevious(NULL);
+                    _pageAvailable++;
+
+                // So check whether the page can be kept in memory or have to
+                // be swapped on the disk
+                } else
+                    __registerIntoCacheList(entry, _pagesInMemory >= CACHESIZE);
                 _pageTableLock.unlock();
             }
-            _pagesInTable++;
-
-            // Does the main thread needs this page?
-            if (_pageRequested == entry->page()->pageNr()) {
-                _pageTableLock.lock();
-                entry->setNext(NULL);
-                entry->setPrevious(NULL);
-                _pageAvailable++;
-                _pageTableLock.unlock();
-
-            // So check whether the page can be kept in memory or have to
-            // be swapped on the disk
-            } else 
-                __manageMemoryCache(entry);
         }
     }
 
@@ -423,13 +438,19 @@ Page* getNextPage()
             break;
     }
 
+    _pageTableLock.lock();
     DEBUGMSG(_("Next requested page : %lu (# pages into memory=%lu/%u)"), nr, 
         _pagesInMemory, CACHESIZE);
+    _pageTableLock.unlock();
 
     // Wait for the page
-    while (nr && (!_numberOfPages || _numberOfPages >= nr)) {
+    while (nr) {
         {
             _pageTableLock.lock();
+            if (_numberOfPages && _numberOfPages < nr) {
+                _pageTableLock.unlock();
+                break;
+            }
             if (_maxPagesInTable >= nr && _pages[nr - 1] && 
                 !_pages[nr - 1]->isSwapped()) {
                 entry = _pages[nr - 1];
@@ -443,7 +464,11 @@ Page* getNextPage()
                 if (entry == _inMemory)
                     _inMemory = entry->next();
                 if (entry == _inMemoryLast)
-                    _inMemoryLast = NULL;
+                    _inMemoryLast = entry->previous();
+                _pagesInTable--;
+                _lastPageRequested = nr;
+                if (!notUnregister)
+                    _pagesInMemory--;
                 _pageTableLock.unlock();
                 break;
             } else if (_maxPagesInTable >= nr && _pages[nr - 1] && 
@@ -458,14 +483,10 @@ Page* getNextPage()
     // Extract the page instance
     if (!entry)
         return NULL;
-    _pagesInTable--;
-    _lastPageRequested = nr;
     page = entry->page();
     delete entry;
 
     // Preload a new page
-    if (!notUnregister)
-        _pagesInMemory--;
     _work++;
 
     return page;
@@ -479,16 +500,27 @@ Page* getNextPage()
  */
 void setCachePolicy(CachePolicy policy)
 {
+    unsigned long numberOfPages = 0;
+
+    // Wait for the number of pages before taking the lock
+    while (policy == EvenDecreasing) {
+        _pageTableLock.lock();
+        numberOfPages = _numberOfPages;
+        _pageTableLock.unlock();
+        if (numberOfPages)
+            break;
+        _pageAvailable--;
+    }
+
+    _pageTableLock.lock();
     _policy = policy;
 
     // Initialize the lastPageRequested to get the next page number 
     if (policy == EveryPagesIncreasing || policy == OddIncreasing)
         _lastPageRequested = 0;
-    else {
-        while (!_numberOfPages)
-            _pageAvailable--;
-        _lastPageRequested = (_numberOfPages & ~0x1) + 2;
-    }
+    else
+        _lastPageRequested = (numberOfPages & ~0x1) + 2;
+    _pageTableLock.unlock();
 }
 
 
@@ -499,7 +531,9 @@ void setCachePolicy(CachePolicy policy)
  */
 void setNumberOfPages(unsigned long nr)
 {
+    _pageTableLock.lock();
     _numberOfPages = nr;
+    _pageTableLock.unlock();
     _pageAvailable++;
 }
 
