@@ -112,5 +112,9 @@ The driver was created by Aurélien Croc (aurelien at ap2c dot org) and contains
 |         | 1110               |
 | HP      | Laser 10x          |
 |         | Laser MFP 13x      |
+|         | Laser 1003-1008    |
+|         | Laser MFP 1136-1139 1188 |
+|         | LaserJet MFP M433  |
+|         | LaserJet MFP M436  |
 | Toshiba | eSTUDIO180S        |
 | Lexmark | X215 MFP           |
