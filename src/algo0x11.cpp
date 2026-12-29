@@ -34,7 +34,14 @@ int Algo0x11::__compare(const void *n1, const void *n2)
 {
     // n2 and n1 has been exchanged since the first
     // element of the array MUST be the biggest
-    return *(uint32_t *)n2 - *(uint32_t *)n1;
+    uint32_t v1 = *(const uint32_t *)n1;
+    uint32_t v2 = *(const uint32_t *)n2;
+
+    if (v2 > v1)
+        return 1;
+    if (v2 < v1)
+        return -1;
+    return 0;
 }
 
 bool Algo0x11::_lookupBestOccurs(const unsigned char* data, unsigned long size)
@@ -79,24 +86,33 @@ bool Algo0x11::_lookupBestOccurs(const unsigned char* data, unsigned long size)
 bool Algo0x11::_compress(const unsigned char *data, unsigned long size, 
     unsigned char* &output, unsigned long &outputSize)
 {
+    const unsigned long headerSize = 4 + TABLE_PTR_SIZE * 2;
     unsigned long r, w=4, uncompSize=0, maxCompSize, bestCompCounter, bestPtr;
     unsigned long rawDataCounter = 0, rawDataCounterPtr=0, maxOutputSize;
     unsigned char *out;
 
-    // Create the output buffer
-    maxOutputSize = size;
-    out = new unsigned char[maxOutputSize];
-
-    // Print the table
-    for (unsigned long i=0; i < TABLE_PTR_SIZE; i++, w += 2) {
-        *(uint16_t *)(out + w) = (uint16_t)_ptrArray[i];
+    // Calculate the initial uncompressed byte count
+    for (unsigned long i=0; i < TABLE_PTR_SIZE; i++) {
         if (_ptrArray[i] > uncompSize)
             uncompSize = _ptrArray[i];
     }
-
-    // Print the first uncompressed bytes
     if (uncompSize > MAX_UNCOMPRESSED_BYTES)
         uncompSize = MAX_UNCOMPRESSED_BYTES;
+
+    // Create the output buffer
+    maxOutputSize = size;
+    if (headerSize + uncompSize >= maxOutputSize) {
+        ERRORMSG(_("No more space available in the output buffer for "
+            "compression"));
+        return false;
+    }
+    out = new unsigned char[maxOutputSize];
+
+    // Print the table
+    for (unsigned long i=0; i < TABLE_PTR_SIZE; i++, w += 2)
+        *(uint16_t *)(out + w) = (uint16_t)_ptrArray[i];
+
+    // Print the first uncompressed bytes
     *(uint32_t *)out = (uint32_t)uncompSize;
     for (r=0; r < uncompSize; r++, w++)
         out[w] = data[r];
@@ -216,11 +232,11 @@ Algo0x11::~Algo0x11()
 BandPlane* Algo0x11::compress(const Request& request, unsigned char *data, 
         unsigned long width, unsigned long height)
 {
-    unsigned long outputSize, size = width * height / 8;
+    unsigned long outputSize, size = ((width + 7) / 8) * height;
     unsigned char *output;
     BandPlane *plane;
 
-    if (!data || !size) {
+    if (!data || !width || !height) {
         ERRORMSG(_("Invalid given data for compression (0x11)"));
         return NULL;
     }
