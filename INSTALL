@@ -25,10 +25,16 @@ install the cups developement package (libcups...-devel or something like that).
 To finish the libjbig is needed if the JBIG algorithm compilation isn't 
 disabled.
 
+	By default, building SpliX generates PPD files and therefore also
+requires ppdc (the CUPS PPD compiler) and recode (for localized PPD files).
+When building with DRV_ONLY=1, neither ppdc nor recode is required.
+
 Summary:
 	* CUPS
 	* libcups
 	* libjbig (If the JBIG algorithm compilation isn't disabled)
+	* ppdc (Unless DRV_ONLY=1 is used)
+	* recode (Unless DRV_ONLY=1 is used)
 
 
 
@@ -115,10 +121,11 @@ options are:
 			are swapped into the disk. A little CACHESIZE value will
 			increase disk access and increase the job rendering time.
 		* DRV_ONLY=1 [0 by default]:
-			Don't install PPD files at all, only DRV
-			(driver information file) files.
+			Don't generate or install PPD files at all, only DRV
+			(driver information file) files. This avoids requiring
+			ppdc and recode at build time.
 
-	Example:
+	Examples:
 
 		$ make DISABLE_JBIG=1 THREADS=4 CACHESIZE=100
 
@@ -127,6 +134,11 @@ optimization algorithm will be compiled. Then, manual duplex will be available.
 The number of compression threads will be 4 and the maximum number of compressed
 pages which will be kept into the memory will be 100 (with a maximum average of
 memory of 30Mo)
+
+	To build and install only DRV files (without ppdc or recode):
+
+		$ make DRV_ONLY=1
+		# make DRV_ONLY=1 install
 
 
 	=== PLEASE GIVE THESE OPTIONS TO MAKE AND MAKE INSTALL RULES ===
