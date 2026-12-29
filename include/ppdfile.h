@@ -57,6 +57,7 @@ class PPDFile
             protected:
                 const char*         _value;
                 char*               _preformatted;
+                size_t              _preformattedSize;
                 const char*         _out;
                 float               _width;
                 float               _height;
