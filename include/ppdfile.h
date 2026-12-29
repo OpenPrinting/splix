@@ -74,6 +74,11 @@ class PPDFile
                  */
                 Value(const char *value);
                 /**
+                 * Copy constructor.
+                 * @param val the specified value.
+                 */
+                Value(const Value &val);
+                /**
                  * Destroy the instance.
                  */
                 virtual ~Value();
@@ -196,8 +201,9 @@ class PPDFile
                 /**
                  * Assignment operator.
                  * @param val the specified value.
+                 * @return itself.
                  */
-                void    operator = (const Value &val);
+                Value&  operator = (const Value &val);
         };
 
     protected:

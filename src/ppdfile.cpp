@@ -171,6 +171,19 @@ PPDFile::Value::Value(const char *value)
     _marginY = 0.;
 }
 
+PPDFile::Value::Value(const PPDFile::Value &val)
+{
+    _value = val._value;
+    _out = val._value;
+    _preformatted = NULL;
+    _width = val._width;
+    _height = val._height;
+    _marginX = val._marginX;
+    _marginY = val._marginY;
+    if (val._preformatted)
+        setPreformatted();
+}
+
 PPDFile::Value::~Value()
 {
     if (_preformatted)
@@ -203,35 +216,37 @@ PPDFile::Value& PPDFile::Value::set(float width, float height, float marginX,
 PPDFile::Value& PPDFile::Value::setPreformatted()
 {
     const char *str = _value;
-    unsigned int i;
+    size_t i;
 
     if (!str)
         return *this;
 
-    _preformatted = new char[strlen(str)];
+    if (_preformatted) {
+        delete[] _preformatted;
+        _preformatted = NULL;
+        _out = _value;
+    }
+
+    _preformatted = new char[strlen(str) + 1];
     for (i=0; *str; str++) {
-        if (*str == '<' && strlen(str) >= 3 && isxdigit(*(str+1))) {
+        if (*str == '<' && isxdigit((unsigned char)str[1])) {
             char temp[3] = {0, 0, 0};
 
-            str++;
-            temp[0] = *str;
-            str++;
-            if (*str != '>' && (!isxdigit(*str) || *(str + 1) != '>')) {
-                _preformatted[i] = '<';
-                _preformatted[i+1] = temp[0];
-                i += 2;
+            if (str[2] == '>') {
+                temp[0] = str[1];
+                str += 2;
+                _preformatted[i++] = (char)strtol(temp, (char **)NULL, 16);
                 continue;
             }
-            if (*str != '>') {
-                temp[1] = *str;
-                str++;
+            if (isxdigit((unsigned char)str[2]) && str[3] == '>') {
+                temp[0] = str[1];
+                temp[1] = str[2];
+                str += 3;
+                _preformatted[i++] = (char)strtol(temp, (char **)NULL, 16);
+                continue;
             }
-            _preformatted[i] = (char)strtol((char *)&temp, (char **)NULL,16);
-            i++;
-            continue;
         }
-        _preformatted[i] = *str;
-        i++;
+        _preformatted[i++] = *str;
     }
     _preformatted[i] = 0;
     _out = _preformatted;
@@ -282,17 +297,24 @@ bool PPDFile::Value::operator != (const char* val) const
  * Opérateur d'assignation
  * Assignment operator
  */
-void PPDFile::Value::operator = (const PPDFile::Value &val)
+PPDFile::Value& PPDFile::Value::operator = (const PPDFile::Value &val)
 {
-    if (_preformatted)
+    if (this == &val)
+        return *this;
+    if (_preformatted) {
         delete[] _preformatted;
+        _preformatted = NULL;
+    }
     _value = val._value;
-    _out = val._out;
-    _preformatted = val._preformatted;
+    _out = val._value;
     _width = val._width;
     _height = val._height;
     _marginX = val._marginX;
     _marginY = val._marginY;
+    if (val._preformatted)
+        setPreformatted();
+
+    return *this;
 }
 
 
