@@ -154,6 +154,7 @@ PPDFile::Value::Value()
     _value = NULL;
     _out = NULL;
     _preformatted = NULL;
+    _preformattedSize = 0;
     _width = 0.;
     _height = 0.;
     _marginX = 0.;
@@ -165,6 +166,7 @@ PPDFile::Value::Value(const char *value)
     _value = value;
     _out = value;
     _preformatted = NULL;
+    _preformattedSize = 0;
     _width = 0.;
     _height = 0.;
     _marginX = 0.;
@@ -176,12 +178,17 @@ PPDFile::Value::Value(const PPDFile::Value &val)
     _value = val._value;
     _out = val._value;
     _preformatted = NULL;
+    _preformattedSize = 0;
     _width = val._width;
     _height = val._height;
     _marginX = val._marginX;
     _marginY = val._marginY;
-    if (val._preformatted)
-        setPreformatted();
+    if (val._preformatted) {
+        _preformatted = new char[val._preformattedSize];
+        memcpy(_preformatted, val._preformatted, val._preformattedSize);
+        _preformattedSize = val._preformattedSize;
+        _out = _preformatted;
+    }
 }
 
 PPDFile::Value::~Value()
@@ -195,6 +202,7 @@ PPDFile::Value& PPDFile::Value::set(const char *value)
     if (_preformatted) {
         delete[] _preformatted;
         _preformatted = NULL;
+        _preformattedSize = 0;
     }
     _value = value;
     _out = _value;
@@ -224,6 +232,7 @@ PPDFile::Value& PPDFile::Value::setPreformatted()
     if (_preformatted) {
         delete[] _preformatted;
         _preformatted = NULL;
+        _preformattedSize = 0;
         _out = _value;
     }
 
@@ -249,6 +258,7 @@ PPDFile::Value& PPDFile::Value::setPreformatted()
         _preformatted[i++] = *str;
     }
     _preformatted[i] = 0;
+    _preformattedSize = i + 1;
     _out = _preformatted;
 
     return *this;
@@ -304,6 +314,7 @@ PPDFile::Value& PPDFile::Value::operator = (const PPDFile::Value &val)
     if (_preformatted) {
         delete[] _preformatted;
         _preformatted = NULL;
+        _preformattedSize = 0;
     }
     _value = val._value;
     _out = val._value;
@@ -311,8 +322,12 @@ PPDFile::Value& PPDFile::Value::operator = (const PPDFile::Value &val)
     _height = val._height;
     _marginX = val._marginX;
     _marginY = val._marginY;
-    if (val._preformatted)
-        setPreformatted();
+    if (val._preformatted) {
+        _preformatted = new char[val._preformattedSize];
+        memcpy(_preformatted, val._preformatted, val._preformattedSize);
+        _preformattedSize = val._preformattedSize;
+        _out = _preformatted;
+    }
 
     return *this;
 }
