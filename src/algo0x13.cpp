@@ -109,6 +109,12 @@ Algo0x13::Algo0x13()
 
 Algo0x13::~Algo0x13()
 {
+    while (_list) {
+        bandList_t *tmp = _list;
+        _list = _list->next;
+        delete tmp->band;
+        delete tmp;
+    }
 }
 
 
@@ -144,8 +150,8 @@ BandPlane* Algo0x13::compress(const Request& request, unsigned char *data,
         for (i = 0; i < height; i++) {
             jbg85_enc_lineout(&state,
                               data + i * wbytes,
-                              data + (i - 1) * wbytes,
-                              data + (i - 2) * wbytes);
+                              i > 0 ? data + (i - 1) * wbytes : NULL,
+                              i > 1 ? data + (i - 2) * wbytes : NULL);
         }
 
         // Register the last band

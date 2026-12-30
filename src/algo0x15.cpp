@@ -41,6 +41,8 @@ extern "C" {
 void Algo0x15::_callback(unsigned char *data, size_t data_len, void *arg)
 {
     Algo0x15 *compressor = (Algo0x15 *)arg;
+    if (compressor->_error)
+        return;
     if (!data_len) {
         compressor->_error = true;
         return;
@@ -72,6 +74,7 @@ void Algo0x15::_callback(unsigned char *data, size_t data_len, void *arg)
 Algo0x15::Algo0x15()
 {
     _has_bih = false;
+    memset(_bih, 0, sizeof(_bih));
     _data = NULL;
     _size = 0;
     _maxSize = 0;
@@ -122,14 +125,18 @@ BandPlane* Algo0x15::compress(const Request& request, unsigned char *data,
     wbytes = (width + 7) / 8;
     jbg85_enc_init(&state, width, height, _callback, this);
     jbg85_enc_options(&state, JBG_LRLTWO, height, 0);
-    for (unsigned long i = 0; i < height; i++) {
+    for (unsigned long i = 0; i < height && !_error; i++) {
         jbg85_enc_lineout(&state,
                           data + i * wbytes,
-                          data + (i - 1) * wbytes,
-                          data + (i - 2) * wbytes);
+                          i > 0 ? data + (i - 1) * wbytes : NULL,
+                          i > 1 ? data + (i - 2) * wbytes : NULL);
     }
-    if (_error)
+    if (_error || !_has_bih || !_size) {
+        _has_bih = false;
+        _size = 0;
+        _error = false;
         return NULL;
+    }
     unsigned char *final_data = new unsigned char[_size];
     memcpy(final_data, _data, _size);
     plane = new BandPlane();
