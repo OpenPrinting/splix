@@ -19,8 +19,11 @@
  * 
  */
 #include "printer.h"
+#include <poll.h>
 #include <time.h>
 #include <string.h>
+#include <unistd.h>
+#include "core.h"
 #include "errlog.h"
 #include "request.h"
 #include "ppdfile.h"
@@ -307,6 +310,29 @@ bool Printer::sendPJLHeader(const Request& request,
 
 bool Printer::sendPJLFooter(const Request& request) const
 {
+    if (jobCanceled) {
+        size_t len = strlen(_endPJL);
+        size_t offset = 0;
+
+        while (offset < len) {
+            struct pollfd pfd;
+            pfd.fd = STDOUT_FILENO;
+            pfd.events = POLLOUT;
+            pfd.revents = 0;
+
+            int ret = poll(&pfd, 1, 100);
+            if (ret <= 0 || (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) ||
+                !(pfd.revents & POLLOUT))
+                return false;
+            ssize_t written = write(STDOUT_FILENO, _endPJL + offset,
+                len - offset);
+            if (written <= 0)
+                return false;
+            offset += written;
+        }
+        return true;
+    }
+
     printf("%s", _endPJL);
     fflush(stdout);
 

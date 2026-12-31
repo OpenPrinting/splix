@@ -206,7 +206,7 @@ static void* _cacheControllerThread(void *_exitVar)
     bool whatToDo = true;
 
     DEBUGMSG(_("Cache controller thread loaded and is waiting for a job"));
-    while (!(*needToExit) && !jobCanceled) {
+    while (!(*needToExit) && !jobStopped()) {
         bool preloadPage = false;
 
         // Waiting for a job
@@ -227,7 +227,7 @@ static void* _cacheControllerThread(void *_exitVar)
 #endif /* DUMP_CACHE */
 
         // Does the thread needs to exit?
-        if (*needToExit || jobCanceled)
+        if (*needToExit || jobStopped())
             break;
 
 
@@ -376,7 +376,7 @@ bool uninitializeCache()
     // Check if all pages has been read. Otherwise free them
     for (unsigned long i=0; i < _maxPagesInTable; i++) {
         if (_pages[i]) {
-            if (!jobCanceled)
+            if (!jobStopped())
                 ERRORMSG(_("Cache: page %lu hasn't be used!"), i+1);
             delete _pages[i]->page();
             delete _pages[i];
@@ -429,7 +429,7 @@ Page* getNextPage()
     Page *page;
 
     // Get the next page number
-    if (jobCanceled)
+    if (jobStopped())
         return NULL;
     switch (_policy) {
         case EveryPagesIncreasing:
@@ -566,7 +566,7 @@ CacheEntry::CacheEntry(Page* page)
 CacheEntry::~CacheEntry()
 {
     if (_tempFile) {
-        if (!jobCanceled)
+        if (!jobStopped())
             ERRORMSG(_("Destroy a cache entry which is still swapped on disk."));
         unlink(_tempFile);
         delete[] _tempFile;

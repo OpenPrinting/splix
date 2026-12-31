@@ -59,7 +59,7 @@ static void *_compressPage(void* data)
             _lock.unlock();
         }
         if (!page) {
-            if (!jobCanceled)
+            if (!jobStopped())
                 setNumberOfPages(document.numberOfPages());
             break;
         }
@@ -75,7 +75,7 @@ static void *_compressPage(void* data)
 #endif /* DISABLE_BLACKOPTIM */
 
         // Compress the page
-        if (jobCanceled) {
+        if (jobStopped()) {
             delete page;
             break;
         }
@@ -88,14 +88,14 @@ static void *_compressPage(void* data)
             page->setEmpty();
             _returnState = false;
         }
-        if (jobCanceled) {
+        if (jobStopped()) {
             delete page;
             break;
         }
         registerPage(page);
     } while (page);
 
-    if (jobCanceled)
+    if (jobStopped())
         cancelCache();
 
     DEBUGMSG(_("Compression thread: work done. See ya"));
@@ -169,13 +169,19 @@ bool render(Request& request)
     }
 
     // Render the whole document
-    while (page && !jobCanceled) {
+    while (page && !jobStopped()) {
         if (checkLastPage && document.numberOfPages() == page->pageNr())
             lastPage = true;
         if (!page->isEmpty()) {
             if (!renderPage(request, page, lastPage)) {
                 if (jobCanceled) {
                     renderInterrupted = true;
+                    break;
+                }
+                if (outputBroken) {
+                    renderInterrupted = true;
+                    _returnState = false;
+                    cancelCache();
                     break;
                 }
                 ERRORMSG(_("Error while rendering the page. Check the previous "
@@ -214,7 +220,7 @@ bool render(Request& request)
 
 bool render(Request& request)
 {
-    bool pjlHeaderSent = false, renderInterrupted = false;
+    bool pjlHeaderSent = false, renderInterrupted = false, ok = true;
     Document document;
     Page* page;
 
@@ -244,7 +250,7 @@ bool render(Request& request)
     }
 
     // Send each page
-    while (page && !jobCanceled) {
+    while (page && !jobStopped()) {
 #ifndef DISABLE_BLACKOPTIM
         applyBlackOptimization(page);
 #endif /* DISABLE_BLACKOPTIM */
@@ -254,6 +260,11 @@ bool render(Request& request)
             if (!renderPage(request, page)) {
                 if (jobCanceled) {
                     renderInterrupted = true;
+                    break;
+                }
+                if (outputBroken) {
+                    renderInterrupted = true;
+                    ok = false;
                     break;
                 }
                 ERRORMSG(_("Error while rendering the page. Check the previous "
@@ -272,10 +283,12 @@ bool render(Request& request)
     if (pjlHeaderSent && !renderInterrupted)
         request.printer()->sendPJLFooter(request);
 
-    if (jobCanceled)
+    if (jobCanceled) {
         DEBUGMSG(_("Job canceled"));
+        return true;
+    }
 
-    return true;
+    return ok;
 }
 
 #endif /* DISABLE_THREADS */

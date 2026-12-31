@@ -21,6 +21,7 @@
 #include "core.h"
 
 volatile sig_atomic_t jobCanceled = 0;
+volatile sig_atomic_t outputBroken = 0;
 
 /* vim: set expandtab tabstop=4 shiftwidth=4 smarttab tw=80 cin enc=utf8: */
 

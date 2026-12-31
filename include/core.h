@@ -24,6 +24,12 @@
 #include <signal.h>
 
 extern volatile sig_atomic_t jobCanceled;
+extern volatile sig_atomic_t outputBroken;
+
+static inline bool jobStopped()
+{
+    return jobCanceled || outputBroken;
+}
 
 #endif /* _CORE_H_ */
 

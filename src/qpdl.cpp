@@ -33,12 +33,30 @@
 
 static bool _writeOutput(const void *buf, size_t size)
 {
-    if (jobCanceled)
-        return false;
-    if (write(STDOUT_FILENO, buf, size) == -1) {
-        if (!jobCanceled)
-            ERRORMSG(_("Error while sending data to the printer (%u)"), errno);
-        return false;
+    const unsigned char *p = (const unsigned char *)buf;
+
+    while (size > 0) {
+        if (jobStopped())
+            return false;
+        ssize_t written = write(STDOUT_FILENO, p, size);
+        if (written < 0) {
+            if (errno == EINTR && !jobCanceled)
+                continue;
+            if (errno == EPIPE)
+                outputBroken = 1;
+            if (!jobCanceled)
+                ERRORMSG(_("Error while sending data to the printer (%u)"),
+                    errno);
+            return false;
+        }
+        if (written == 0) {
+            if (!jobCanceled)
+                ERRORMSG(_("Error while sending data to the printer (%u)"),
+                    errno);
+            return false;
+        }
+        p += written;
+        size -= written;
     }
     return true;
 }
@@ -374,7 +392,7 @@ bool renderPage(const Request& request, Page* page, bool lastPage)
         selectedRenderBand = &_renderBand;
     }
 
-    if (jobCanceled)
+    if (jobStopped())
         return false;
 
     // Send the page header
@@ -405,12 +423,12 @@ bool renderPage(const Request& request, Page* page, bool lastPage)
 
     // Send the page bands
     band = page->firstBand();
-    while (band && !jobCanceled) {
+    while (band && !jobStopped()) {
         if (!selectedRenderBand(request, band, page->colorsNr() == 1))
             return false;
         band = band->sibling();
     }
-    if (jobCanceled)
+    if (jobStopped())
         return false;
 
     // Send the page footer
