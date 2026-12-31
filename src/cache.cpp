@@ -207,7 +207,6 @@ static void __manageMemoryCache(CacheEntry *entry)
 static void* _cacheControllerThread(void *_exitVar)
 {
     bool *needToExit = (bool *)_exitVar;
-    bool whatToDo = true;
 
     DEBUGMSG(_("Cache controller thread loaded and is waiting for a job"));
     while (true) {
@@ -257,15 +256,9 @@ static void* _cacheControllerThread(void *_exitVar)
         // Nothing?
         if (!waiting && cacheFull)
             continue;
-        // new page to append and pages to preload?
-        // Choose one action of them to do (and inverse the action to do at 
-        // each loop)
-        if (waiting && !cacheFull) {
-            preloadPage = whatToDo;
-            whatToDo = ~whatToDo;
-        // One of the two thing to do
-        } else
-            preloadPage = !waiting;
+        // Append the new pages before preloading others: a preload would use
+        // up the wake-up of a page which is still in the waiting list
+        preloadPage = !waiting;
 
         /*
          * Preload a page
