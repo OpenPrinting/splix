@@ -57,6 +57,7 @@ bool writeOutput(const void *buf, size_t size, bool bestEffort)
                     return false;
                 continue;
             }
+            outputBroken = 1;
             if (!bestEffort && !jobCanceled)
                 ERRORMSG(_("Error while sending data to the printer (%u)"),
                     errno);
@@ -80,14 +81,14 @@ bool writeOutput(const void *buf, size_t size, bool bestEffort)
                     return false;
                 continue;
             }
-            if (errno == EPIPE)
-                outputBroken = 1;
+            outputBroken = 1;
             if (!bestEffort && !jobCanceled)
                 ERRORMSG(_("Error while sending data to the printer (%u)"),
                     errno);
             return false;
         }
         if (written == 0) {
+            outputBroken = 1;
             if (!bestEffort && !jobCanceled)
                 ERRORMSG(_("Error while sending data to the printer (%u)"),
                     errno);
