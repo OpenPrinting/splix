@@ -45,6 +45,7 @@ static Semaphore _pageAvailable(0);
 
 // Document information
 static unsigned long _numberOfPages = 0;
+static bool _numberOfPagesKnown = false;
 
 // Cache variables
 static CacheEntry *_waitingList=NULL, *_lastWaitingList=NULL;
@@ -453,7 +454,7 @@ Page* getNextPage()
     while (nr) {
         {
             _pageTableLock.lock();
-            if (_numberOfPages && _numberOfPages < nr) {
+            if (_numberOfPagesKnown && _numberOfPages < nr) {
                 _pageTableLock.unlock();
                 break;
             }
@@ -507,13 +508,15 @@ Page* getNextPage()
 void setCachePolicy(CachePolicy policy)
 {
     unsigned long numberOfPages = 0;
+    bool known;
 
     // Wait for the number of pages before taking the lock
     while (policy == EvenDecreasing) {
         _pageTableLock.lock();
         numberOfPages = _numberOfPages;
+        known = _numberOfPagesKnown;
         _pageTableLock.unlock();
-        if (numberOfPages)
+        if (known)
             break;
         _pageAvailable--;
     }
@@ -539,6 +542,7 @@ void setNumberOfPages(unsigned long nr)
 {
     _pageTableLock.lock();
     _numberOfPages = nr;
+    _numberOfPagesKnown = true;
     _pageTableLock.unlock();
     _pageAvailable++;
 }
