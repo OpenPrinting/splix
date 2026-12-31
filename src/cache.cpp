@@ -230,8 +230,12 @@ static void* _cacheControllerThread(void *_exitVar)
 #endif /* DUMP_CACHE */
 
         // Does the thread needs to exit?
-        if (*needToExit)
+        _waitingListLock.lock();
+        if (*needToExit) {
+            _waitingListLock.unlock();
             break;
+        }
+        _waitingListLock.unlock();
 
 
         /*
@@ -358,7 +362,9 @@ bool uninitializeCache()
     bool res = true;
 
     // Stop the cache controller thread
+    _waitingListLock.lock();
     _stopCacheControllerThread = true;
+    _waitingListLock.unlock();
     _work++;
     if (pthread_join(_cacheThread, &threadResult)) {
         ERRORMSG(_("An error occurred while waiting the end of the cache "
