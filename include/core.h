@@ -21,6 +21,10 @@
 #ifndef _CORE_H_
 #define _CORE_H_
 
+#include <signal.h>
+
+extern volatile sig_atomic_t jobCanceled;
+
 #endif /* _CORE_H_ */
 
 /* vim: set expandtab tabstop=4 shiftwidth=4 smarttab tw=80 cin enc=utf8: */

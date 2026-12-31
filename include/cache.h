@@ -74,6 +74,11 @@ extern void setCachePolicy(CachePolicy policy);
   */
 extern void setNumberOfPages(unsigned long nr);
 
+/**
+  * Wake any threads waiting on the cache after job cancellation.
+  */
+extern void cancelCache();
+
 
 /**
   * @brief This class represent a cache entry to store a page.

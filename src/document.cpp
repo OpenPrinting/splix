@@ -21,6 +21,7 @@
 #include "document.h"
 #include <fcntl.h>
 #include <math.h>
+#include "core.h"
 #include "page.h"
 #include "errlog.h"
 #include "request.h"
@@ -52,7 +53,8 @@ bool Document::load(const Request& request)
     _lastPage = false;
     _raster = cupsRasterOpen(STDIN_FILENO, CUPS_RASTER_READ);
     if (!_raster) {
-        ERRORMSG(_("Cannot open job"));
+        if (!jobCanceled)
+            ERRORMSG(_("Cannot open job"));
         return false;
     }
     return true;
@@ -75,7 +77,7 @@ Page* Document::getNextRawPage(const Request& request)
     Page *page;
 
     // Read the header
-    if (_lastPage)
+    if (_lastPage || jobCanceled)
         return NULL;
     if (!_raster) {
         ERRORMSG(_("The raster hasn't been loaded"));
@@ -84,9 +86,12 @@ Page* Document::getNextRawPage(const Request& request)
     if (!cupsRasterReadHeader(_raster, &header) || !header.cupsBytesPerLine ||
         !header.PageSize[1]) {
         DEBUGMSG(_("No more pages"));
-        _lastPage = true;
+        if (!jobCanceled)
+            _lastPage = true;
         return NULL;
     }
+    if (jobCanceled)
+        return NULL;
 
     // Make some calculations and store important data
     page = new Page;
@@ -144,8 +149,10 @@ Page* Document::getNextRawPage(const Request& request)
         memset(planes[i], 0, planeSize);
     }
     while (clippingY) {
-        if (cupsRasterReadPixels(_raster, line, header.cupsBytesPerLine) < 1) {
-            ERRORMSG(_("Cannot read pixel line"));
+        if (jobCanceled ||
+            cupsRasterReadPixels(_raster, line, header.cupsBytesPerLine) < 1) {
+            if (!jobCanceled)
+                ERRORMSG(_("Cannot read pixel line"));
             for (unsigned int i=0; i < colors; i++)
                 delete[] planes[i];
             delete[] line;
@@ -157,8 +164,10 @@ Page* Document::getNextRawPage(const Request& request)
 
     // Load the bitmap
     while (pageHeight && documentHeight) {
-        if (cupsRasterReadPixels(_raster, line, header.cupsBytesPerLine) < 1) {
-            ERRORMSG(_("Cannot read pixel line"));
+        if (jobCanceled ||
+            cupsRasterReadPixels(_raster, line, header.cupsBytesPerLine) < 1) {
+            if (!jobCanceled)
+                ERRORMSG(_("Cannot read pixel line"));
             for (unsigned int j=0; j < colors; j++)
                 delete[] planes[j];
             delete[] line;
@@ -176,8 +185,10 @@ Page* Document::getNextRawPage(const Request& request)
     // Finish to clip vertically the document
     documentHeight *= colors;
     while (documentHeight) {
-        if (cupsRasterReadPixels(_raster, line, header.cupsBytesPerLine) < 1) {
-            ERRORMSG(_("Cannot read pixel line"));
+        if (jobCanceled ||
+            cupsRasterReadPixels(_raster, line, header.cupsBytesPerLine) < 1) {
+            if (!jobCanceled)
+                ERRORMSG(_("Cannot read pixel line"));
             for (unsigned int j=0; j < colors; j++)
                 delete[] planes[j];
             delete[] line;

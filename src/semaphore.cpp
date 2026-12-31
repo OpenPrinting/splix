@@ -21,6 +21,7 @@
 #include "semaphore.h"
 
 #ifndef DISABLE_THREADS
+#include <sys/time.h>
 
 /*
  * Constructeur - Destructeur
@@ -75,6 +76,32 @@ Semaphore& Semaphore::operator --(int)
     pthread_mutex_unlock(&_lock);
 
     return *this;
+}
+
+bool Semaphore::wait(const volatile sig_atomic_t& canceled)
+{
+    pthread_mutex_lock(&_lock);
+    while (!_counter && !canceled) {
+        struct timeval tv;
+        struct timespec ts;
+
+        gettimeofday(&tv, NULL);
+        ts.tv_sec = tv.tv_sec;
+        ts.tv_nsec = tv.tv_usec * 1000L + 100000000L;
+        if (ts.tv_nsec >= 1000000000L) {
+            ts.tv_sec++;
+            ts.tv_nsec -= 1000000000L;
+        }
+        pthread_cond_timedwait(&_cond, &_lock, &ts);
+    }
+    if (canceled) {
+        pthread_mutex_unlock(&_lock);
+        return false;
+    }
+    _counter--;
+    pthread_mutex_unlock(&_lock);
+
+    return true;
 }
 
 Semaphore& Semaphore::operator ++(int)
