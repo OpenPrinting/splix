@@ -22,6 +22,7 @@
 #define _CORE_H_
 
 #include <signal.h>
+#include <stddef.h>
 
 extern volatile sig_atomic_t jobCanceled;
 extern volatile sig_atomic_t outputBroken;
@@ -30,6 +31,8 @@ static inline bool jobStopped()
 {
     return jobCanceled || outputBroken;
 }
+
+extern bool writeOutput(const void *buf, size_t size, bool bestEffort = false);
 
 #endif /* _CORE_H_ */
 

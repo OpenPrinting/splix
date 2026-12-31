@@ -154,22 +154,30 @@ bool render(Request& request)
      */
     page = getNextPage();
 
-    if (!jobCanceled) {
+    if (!jobStopped()) {
         // Prevent troubles if the last page is an odd page (in manual duplex mode)
         if (manualDuplex && document.numberOfPages() % 2)
             checkLastPage = true;
 
         // Send the PJL Header
+        bool headerOk;
         if (page)
-            request.printer()->sendPJLHeader(request, page->compression(),
-                                 page->xResolution(), page->yResolution() );
+            headerOk = request.printer()->sendPJLHeader(request,
+                page->compression(), page->xResolution(), page->yResolution());
         else
-            request.printer()->sendPJLHeader(request, 0, 0, 0);
-        pjlHeaderSent = true;
+            headerOk = request.printer()->sendPJLHeader(request, 0, 0, 0);
+        if (headerOk) {
+            pjlHeaderSent = true;
+        } else {
+            if (!jobCanceled)
+                _returnState = false;
+            if (outputBroken)
+                cancelCache();
+        }
     }
 
     // Render the whole document
-    while (page && !jobStopped()) {
+    while (page && pjlHeaderSent && !jobStopped()) {
         if (checkLastPage && document.numberOfPages() == page->pageNr())
             lastPage = true;
         if (!page->isEmpty()) {
@@ -196,8 +204,10 @@ bool render(Request& request)
     delete page;
 
     // Send the PJL footer
-    if (pjlHeaderSent && !renderInterrupted)
-        request.printer()->sendPJLFooter(request);
+    if (pjlHeaderSent && !renderInterrupted && !outputBroken) {
+        if (!request.printer()->sendPJLFooter(request) && !jobCanceled)
+            _returnState = false;
+    }
 
     // Wait for threads to be finished
     for (unsigned int i=0; i < THREADS; i++) {
@@ -239,18 +249,22 @@ bool render(Request& request)
     // Get first Page
     page = document.getNextRawPage(request);
 
-    if (!jobCanceled) {
+    if (!jobStopped()) {
         // Send the PJL Header
+        bool headerOk;
         if (page)
-            request.printer()->sendPJLHeader(request, page->compression(),
-                                 page->xResolution(), page->yResolution() );
+            headerOk = request.printer()->sendPJLHeader(request,
+                page->compression(), page->xResolution(), page->yResolution());
         else
-            request.printer()->sendPJLHeader(request, 0, 0, 0);
-        pjlHeaderSent = true;
+            headerOk = request.printer()->sendPJLHeader(request, 0, 0, 0);
+        if (headerOk)
+            pjlHeaderSent = true;
+        else if (!jobCanceled)
+            ok = false;
     }
 
     // Send each page
-    while (page && !jobStopped()) {
+    while (page && pjlHeaderSent && !jobStopped()) {
 #ifndef DISABLE_BLACKOPTIM
         applyBlackOptimization(page);
 #endif /* DISABLE_BLACKOPTIM */
@@ -280,8 +294,10 @@ bool render(Request& request)
     delete page;
 
     // Send the PJL footer
-    if (pjlHeaderSent && !renderInterrupted)
-        request.printer()->sendPJLFooter(request);
+    if (pjlHeaderSent && !renderInterrupted && !outputBroken) {
+        if (!request.printer()->sendPJLFooter(request) && !jobCanceled)
+            ok = false;
+    }
 
     if (jobCanceled) {
         DEBUGMSG(_("Job canceled"));

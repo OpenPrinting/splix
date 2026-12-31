@@ -31,36 +31,6 @@
 #include "request.h"
 #include "bandplane.h"
 
-static bool _writeOutput(const void *buf, size_t size)
-{
-    const unsigned char *p = (const unsigned char *)buf;
-
-    while (size > 0) {
-        if (jobStopped())
-            return false;
-        ssize_t written = write(STDOUT_FILENO, p, size);
-        if (written < 0) {
-            if (errno == EINTR && !jobCanceled)
-                continue;
-            if (errno == EPIPE)
-                outputBroken = 1;
-            if (!jobCanceled)
-                ERRORMSG(_("Error while sending data to the printer (%u)"),
-                    errno);
-            return false;
-        }
-        if (written == 0) {
-            if (!jobCanceled)
-                ERRORMSG(_("Error while sending data to the printer (%u)"),
-                    errno);
-            return false;
-        }
-        p += written;
-        size -= written;
-    }
-    return true;
-}
-
 /* Support function for algorithm of type 0x15 printers. */
 static bool _outputAuxRecords(const Page* page)
 {
@@ -71,11 +41,11 @@ static bool _outputAuxRecords(const Page* page)
     if (!band)
         return true;
     // Output record type 0x13 and marker for record 0x14 .
-    if (!_writeOutput(&header, 16))
+    if (!writeOutput(&header, 16))
         return false;
     // Output BIH of JBIG data.
     if (page->getBIH()) {
-        if (!_writeOutput(page->getBIH(), 20))
+        if (!writeOutput(page->getBIH(), 20))
             return false;
     } else {
         ERRORMSG(_("Error getting BIH data for page (%u)"), errno);
@@ -83,7 +53,7 @@ static bool _outputAuxRecords(const Page* page)
     }
     header[0] = 0; header[1] = 0; header[2] = 1;
     header[3] = (band->width() >> 8) + 65;
-    if (!_writeOutput(&header, 4))
+    if (!writeOutput(&header, 4))
         return false;
     return true;
 }
@@ -130,10 +100,10 @@ static bool _renderJBIGBand(const Request& request, const Band* band, bool mono)
         header[0x9] = dataSize >> 16;            // Data size 16 - 23
         header[0xa] = dataSize >> 8;             // Data size 8 - 15
         header[0xb] = dataSize;                  // Data size 0 - 7
-        if (!_writeOutput(&header, 0xc))
+        if (!writeOutput(&header, 0xc))
             return false;
         // Send the data
-        if (!_writeOutput(plane->data(), plane->dataSize()))
+        if (!writeOutput(plane->data(), plane->dataSize()))
             return false;
         // Calculate and send the checksum
         checkSum  = plane->checksum();
@@ -141,7 +111,7 @@ static bool _renderJBIGBand(const Request& request, const Band* band, bool mono)
         header[1] = checkSum >> 16;              // Checksum 16 - 23
         header[2] = checkSum >> 8;               // Checksum 8 - 15
         header[3] = checkSum;                    // Checksum 0 - 7
-        if (!_writeOutput(&header, 4))
+        if (!writeOutput(&header, 4))
             return false;
     }
     return true;
@@ -221,7 +191,7 @@ static bool _renderBand(const Request& request, const Band* band, bool mono)
         header[size+2] = dataSize >> 16;            // Data size 16 - 23
         header[size+3] = dataSize >> 8;             // Data size 8 - 15
         header[size+4] = dataSize;                  // Data size 0 - 7
-        if (!_writeOutput(&header, size+5))
+        if (!writeOutput(&header, size+5))
             return false;
 
         // Send the sub-header
@@ -311,12 +281,12 @@ static bool _renderBand(const Request& request, const Band* band, bool mono)
             } else
                 for (unsigned int j=0; j < 4; j++)
                     checkSum += header[size - j - 1];
-            if (!_writeOutput(&header, size))
+            if (!writeOutput(&header, size))
                 return false;
         }
         
         // Send the data
-        if (!_writeOutput(plane->data(), plane->dataSize()))
+        if (!writeOutput(plane->data(), plane->dataSize()))
             return false;
 
         // Send the checksum
@@ -331,7 +301,7 @@ static bool _renderBand(const Request& request, const Band* band, bool mono)
             header[4] = 0;
             size++;
         }
-        if (!_writeOutput(&header, size))
+        if (!writeOutput(&header, size))
             return false;
     }
 
@@ -413,7 +383,7 @@ bool renderPage(const Request& request, Page* page, bool lastPage)
     header[0xe] = request.printer()->qpdlVersion(); // QPDL Version
     header[0xf] = request.printer()->unknownByte3();// Colorplanes
     header[0x10] = page->xResolution() / 100;       // X Resolution
-    if (!_writeOutput(&header, 0x11))
+    if (!writeOutput(&header, 0x11))
         return false;
 
     // Send auxiliary records for clp-315 printers.
@@ -435,7 +405,7 @@ bool renderPage(const Request& request, Page* page, bool lastPage)
     header[0x0] = 1;                                // Signature
     header[0x1] = page->copiesNr() >> 8;            // Number of copies 8-15
     header[0x2] = page->copiesNr();                 // Number of copies 0-7
-    if (!_writeOutput(&header, 0x3))
+    if (!writeOutput(&header, 0x3))
         return false;
 
     return true;
