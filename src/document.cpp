@@ -150,6 +150,7 @@ Page* Document::getNextRawPage(const Request& request)
                 delete[] planes[i];
             delete[] line;
             delete page;
+            _lastPage = true;
             return NULL;
         }
         clippingY -= colors;
@@ -163,6 +164,7 @@ Page* Document::getNextRawPage(const Request& request)
                 delete[] planes[j];
             delete[] line;
             delete page;
+            _lastPage = true;
             return NULL;
         }
         for (unsigned int i=0; i < colors; i++)
@@ -182,6 +184,7 @@ Page* Document::getNextRawPage(const Request& request)
                 delete[] planes[j];
             delete[] line;
             delete page;
+            _lastPage = true;
             return NULL;
         }
         documentHeight -= colors;
