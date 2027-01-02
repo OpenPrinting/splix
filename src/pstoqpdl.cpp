@@ -37,52 +37,108 @@
  */
 static char *_toLower(const char *data)
 {
+    if (!data)
+        return NULL;
+
     char *tmp = new char[strlen(data) + 1];
-    unsigned int i;
+    size_t i;
 
     for (i=0; data[i]; i++)
-        tmp[i] = (char) tolower(data[i]);
+        tmp[i] = (char) tolower((unsigned char)data[i]);
     tmp[i] = 0;
     return tmp;
 }
 
-static int _linkFilters(const char *arg1, const char *arg2, const char *arg3,
-    const char *arg4, const char *arg5) 
+static int _waitForChild(pid_t pid, const char *name)
+{
+    int status = 0;
+
+    while (waitpid(pid, &status, 0) == -1) {
+        if (errno != EINTR) {
+            ERRORMSG(_("Cannot wait for %s (%i)"), name, errno);
+            return 1;
+        }
+    }
+    if (!WIFEXITED(status))
+        return 1;
+    return WEXITSTATUS(status);
+}
+
+static bool _linkFilters(const char *arg1, const char *arg2, const char *arg3,
+    const char *arg4, const char *arg5, pid_t *splixPid, pid_t *rasterPid) 
 {
     int rasterInput[2], rasterOutput[2];
-    int raster, splix;
+    pid_t raster, splix;
 
     // Call pstoraster
-    if (pipe(rasterInput) || pipe(rasterOutput)) {
+    if (pipe(rasterInput)) {
         ERRORMSG(_("Cannot create pipe (%i)"), errno);
-        return 0;
+        return false;
+    }
+    if (pipe(rasterOutput)) {
+        ERRORMSG(_("Cannot create pipe (%i)"), errno);
+        close(rasterInput[0]);
+        close(rasterInput[1]);
+        return false;
     }
 
     // Launch SpliX
-    if (!(splix = fork())) {
+    splix = fork();
+    if (splix < 0) {
+        ERRORMSG(_("Cannot fork rastertoqpdl (%i)"), errno);
+        close(rasterInput[0]);
+        close(rasterInput[1]);
+        close(rasterOutput[0]);
+        close(rasterOutput[1]);
+        return false;
+    }
+    if (!splix) {
         // SpliX code
         close(rasterInput[1]);
         close(rasterInput[0]);
         close(rasterOutput[1]);
-        dup2(rasterOutput[0], STDIN_FILENO);
-        close(rasterOutput[0]);
+        if (rasterOutput[0] != STDIN_FILENO) {
+            if (dup2(rasterOutput[0], STDIN_FILENO) == -1) {
+                ERRORMSG(_("Cannot duplicate pipe fd (%i)"), errno);
+                _exit(1);
+            }
+            close(rasterOutput[0]);
+        }
         execl(RASTERDIR "/" RASTERTOQPDL, RASTERDIR "/" RASTERTOQPDL, arg1, 
             arg2, arg3, arg4, arg5, (char *)NULL);
         ERRORMSG(_("Cannot execute rastertoqpdl (%i)"), errno);
-        exit(0);
+        _exit(1);
     }
-    DEBUGMSG(_("SpliX launched with PID=%u"), splix);
+    DEBUGMSG(_("SpliX launched with PID=%ld"), (long)splix);
     
     // Launch the raster
-    dup2(rasterInput[1], STDOUT_FILENO);
     close(rasterOutput[0]);
-    close(rasterInput[1]);
-    if (!(raster = fork())) {
-        // Raster code
-        dup2(rasterInput[0], STDIN_FILENO);
-        dup2(rasterOutput[1], STDOUT_FILENO);
+    raster = fork();
+    if (raster < 0) {
+        ERRORMSG(_("Cannot fork raster filter (%i)"), errno);
         close(rasterInput[0]);
+        close(rasterInput[1]);
         close(rasterOutput[1]);
+        _waitForChild(splix, "rastertoqpdl");
+        return false;
+    }
+    if (!raster) {
+        // Raster code
+        close(rasterInput[1]);
+        if (rasterInput[0] != STDIN_FILENO) {
+            if (dup2(rasterInput[0], STDIN_FILENO) == -1) {
+                ERRORMSG(_("Cannot duplicate pipe fd (%i)"), errno);
+                _exit(1);
+            }
+            close(rasterInput[0]);
+        }
+        if (rasterOutput[1] != STDOUT_FILENO) {
+            if (dup2(rasterOutput[1], STDOUT_FILENO) == -1) {
+                ERRORMSG(_("Cannot duplicate pipe fd (%i)"), errno);
+                _exit(1);
+            }
+            close(rasterOutput[1]);
+        }
         if (access(RASTERDIR "/" GSTORASTER, F_OK) != -1) {
             // gstoraster filter exists
             execl(RASTERDIR "/" GSTORASTER, RASTERDIR "/" GSTORASTER, arg1, arg2, 
@@ -94,13 +150,27 @@ static int _linkFilters(const char *arg1, const char *arg2, const char *arg3,
                 arg3, arg4, arg5,(char *)NULL);
             ERRORMSG(_("Cannot execute %s (%i)"), PSTORASTER, errno);
         }
-        exit(0);
+        _exit(1);
     }
-    DEBUGMSG(_("raster launched with PID=%u"), raster);
+    DEBUGMSG(_("raster launched with PID=%ld"), (long)raster);
+    if (rasterInput[1] != STDOUT_FILENO) {
+        if (dup2(rasterInput[1], STDOUT_FILENO) == -1) {
+            ERRORMSG(_("Cannot redirect stdout to pipe (%i)"), errno);
+            close(rasterInput[0]);
+            close(rasterInput[1]);
+            close(rasterOutput[1]);
+            _waitForChild(raster, "raster filter");
+            _waitForChild(splix, "rastertoqpdl");
+            return false;
+        }
+        close(rasterInput[1]);
+    }
     close(rasterInput[0]);
     close(rasterOutput[1]);
 
-    return splix;
+    *splixPid = splix;
+    *rasterPid = raster;
+    return true;
 }
 
 
@@ -111,7 +181,8 @@ static int _linkFilters(const char *arg1, const char *arg2, const char *arg3,
  */
 static char *_readCMSFile(PPDFile& ppd, const char *manufacturer, bool csa)
 {
-    unsigned long xResolution=0, yResolution=0, size;
+    unsigned long xResolution=0, yResolution=0;
+    size_t size;
     PPDValue resolution;
     const char *file;
     char *tmp, *res;
@@ -119,6 +190,8 @@ static char *_readCMSFile(PPDFile& ppd, const char *manufacturer, bool csa)
     FILE *handle;
 
     // Get the base filename
+    if (!manufacturer || !(*manufacturer))
+        return NULL;
     file = ppd.get("CMSFile", "General");
     if (!file || !(*file))
         return NULL;
@@ -146,26 +219,36 @@ static char *_readCMSFile(PPDFile& ppd, const char *manufacturer, bool csa)
             file, csa ? "2" : "");
 
     // Check if it exists, open it and read it
-    if (stat(tmp, &fi) || !(handle = fopen(tmp, "r"))) {
+    handle = fopen(tmp, "r");
+    if (!handle || fstat(fileno(handle), &fi)) {
         ERRORMSG(_("Cannot open CMS file %s (%i)"), tmp, errno);
+        if (handle)
+            fclose(handle);
         delete[] tmp;
         return NULL;
     }
-    if (!fi.st_size) {
-        ERRORMSG(_("CMS file %s is empty"), tmp);
+    if (!S_ISREG(fi.st_mode) || fi.st_size <= 0) {
+        ERRORMSG(_("CMS file %s is empty or not a regular file"), tmp);
         delete[] tmp;
         fclose(handle);
         return NULL;
     }
-    res = new char[fi.st_size + 1];
-    if (!fread(res, 1, fi.st_size, handle)) {
+    size = (size_t)fi.st_size;
+    if ((off_t)size != fi.st_size || size == (size_t)-1) {
+        ERRORMSG(_("CMS file %s is too large"), tmp);
+        delete[] tmp;
+        fclose(handle);
+        return NULL;
+    }
+    res = new char[size + 1];
+    if (fread(res, 1, size, handle) != size) {
         ERRORMSG(_("Cannot read CMS file %s (%i)"), tmp, errno);
         delete[] tmp;
         delete[] res;
         fclose(handle);
         return NULL;
     }
-    res[fi.st_size] = 0;
+    res[size] = 0;
     fclose(handle);
     delete[] tmp;
 
@@ -183,10 +266,11 @@ int main(int argc, char **argv)
     const char *jobid, *user, *title, *options, *ppdFile, *file;
     const char *paperType, *manufacturer;
     unsigned long copies;
-    bool pageSetup=false;
+    bool pageSetup=false, ioError=false;
     char buffer[1024];
     char *crd, *csa;
-    int pid, err;
+    pid_t splixPid, rasterPid;
+    int splixStatus, rasterStatus;
     PPDFile ppd;
 
     // Check the given arguments
@@ -218,11 +302,12 @@ int main(int argc, char **argv)
         return 1;
     manufacturer = _toLower(ppd.get("Manufacturer"));
     paperType = ppd.get("MediaType");
-    if (!(strcasecmp(paperType, "OFF")))
+    if (paperType && !(strcasecmp(paperType, "OFF")))
         paperType = "NORMAL";
 
     // Call the other filters
-    if (!(pid = _linkFilters(argv[1], argv[2], argv[3], argv[4], argv[5]))) {
+    if (!_linkFilters(argv[1], argv[2], argv[3], argv[4], argv[5], &splixPid,
+            &rasterPid)) {
         ERRORMSG(_("Filter error.. Cannot continue"));
         delete[] manufacturer;
         return 1;
@@ -241,9 +326,10 @@ int main(int argc, char **argv)
             delete[] csa;
             csa = NULL;
         }
-        while (!(feof(stdin))) {
-            fgets((char *)&buffer, sizeof(buffer), stdin);
-            fprintf(stdout, "%s", (char *)&buffer); 
+        size_t nread;
+        while ((nread = fread(buffer, 1, sizeof(buffer), stdin)) > 0) {
+            if (fwrite(buffer, 1, nread, stdout) != nread)
+                break;
         }
     } else {
 
@@ -265,14 +351,10 @@ int main(int argc, char **argv)
 
 
         // search each line in the postscript header
-        while (!(feof(stdin))) {
+        while (fgets(buffer, sizeof(buffer), stdin)) {
 
-            // read a line of the input file
-            if (!fgets((char *)&buffer, sizeof(buffer), stdin))
-                break;
-
-            if (!(memcmp("%%Creator", (char *)&buffer, 9)) ||
-                !(memcmp("%%LanguageLevel:", (char *)&buffer, 16))) {
+            if (!strncmp(buffer, "%%Creator", 9) ||
+                !strncmp(buffer, "%%LanguageLevel:", 16)) {
                 // found a "%%Creator" line
 
                 // emit the MediaChoice and colour correction information
@@ -289,7 +371,7 @@ int main(int argc, char **argv)
             }
 
 
-            if (!(memcmp("%%EndComments", (char *)&buffer, 13))) {
+            if (!strncmp(buffer, "%%EndComments", 13)) {
                 // reached end of header without finding a "%%Creator" line
 
                 // emit the MediaChoice and colour correction information
@@ -300,7 +382,7 @@ int main(int argc, char **argv)
 
                 // emit a dummy "%%Creator" line
                 DEBUGMSG(_("inserting dummy \"Creator\" entry in postscript header"));
-                fprintf(stdout, "%s", "%%Creator: SpliX pstoqpdl filter");
+                fprintf(stdout, "%s\n", "%%Creator: SpliX pstoqpdl filter");
 
                 // emit the original "%%EndComments" line
                 fprintf(stdout, "%s", (char *)&buffer);
@@ -310,8 +392,8 @@ int main(int argc, char **argv)
             }
 
 
-            if (!(memcmp("%%BeginPro", (char *)&buffer, 10)) ||
-                !(memcmp("%%BeginRes", (char *)&buffer, 10))) {
+            if (!strncmp(buffer, "%%BeginPro", 10) ||
+                !strncmp(buffer, "%%BeginRes", 10)) {
                 // we shouldn't find either of these lines in the header
 
                 ERRORMSG(_("End of PostScript header not found"));
@@ -329,24 +411,21 @@ int main(int argc, char **argv)
 
 
         // Check for each page
-        while (!(feof(stdin))) {
-            if (!fgets((char *)&buffer, sizeof(buffer), stdin))
-                break;
-            if (!(memcmp("%%Page:", (char *)&buffer, 7))) {
+        while (fgets(buffer, sizeof(buffer), stdin)) {
+            if (!strncmp(buffer, "%%Page:", 7)) {
                 char tmp[sizeof(buffer)];
 
-                if (!fgets((char *)&tmp, sizeof(tmp), stdin)) {
+                if (!fgets(tmp, sizeof(tmp), stdin)) {
                     fprintf(stdout, "%s", (char *)&buffer);
                     break;
                 }
-                if (!(memcmp("%%BeginPageSetup", (char *)&tmp, 16)))
+                if (!strncmp(tmp, "%%BeginPageSetup", 16))
                     pageSetup = true;
                 else
                     fprintf(stdout, "%s", csa);
                 fprintf(stdout, "%s", (char *)&buffer);
                 fprintf(stdout, "%s", (char *)&tmp);
-            } else if (pageSetup && !(memcmp("%%EndPageSetup", 
-                (char *)&buffer, 14))) {
+            } else if (pageSetup && !strncmp(buffer, "%%EndPageSetup", 14)) {
                 fprintf(stdout, "%s", (char *)&buffer);
                 fprintf(stdout, "%s", csa);
                 pageSetup = false;
@@ -356,9 +435,21 @@ int main(int argc, char **argv)
     }
 
 
-    // Close the output and wait for Splix to be finished
-    fclose(stdout);
-    waitpid(pid, &err, 0);
+    // Check stream I/O errors, close output, and wait for child filters
+    if (ferror(stdin)) {
+        ERRORMSG(_("Error while reading PostScript input"));
+        ioError = true;
+    }
+    if (ferror(stdout)) {
+        ERRORMSG(_("Error while writing PostScript data"));
+        ioError = true;
+    }
+    if (fclose(stdout) != 0) {
+        ERRORMSG(_("Error while closing filter output (%i)"), errno);
+        ioError = true;
+    }
+    rasterStatus = _waitForChild(rasterPid, "raster filter");
+    splixStatus = _waitForChild(splixPid, "rastertoqpdl");
 
     if (crd)
         delete[] crd;
@@ -366,7 +457,13 @@ int main(int argc, char **argv)
         delete[] csa;
     if (manufacturer)
         delete[] manufacturer;
-    return WEXITSTATUS(err);
+    if (splixStatus != 0)
+        return splixStatus;
+    if (rasterStatus != 0)
+        return rasterStatus;
+    if (ioError)
+        return 1;
+    return 0;
 }
 
 /* vim: set expandtab tabstop=4 shiftwidth=4 smarttab tw=80 cin enc=utf8: */
