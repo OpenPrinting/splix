@@ -19,11 +19,40 @@
  * 
  */
 #include "printer.h"
+#include <stdarg.h>
+#include <stdio.h>
+#include <string>
 #include <time.h>
 #include <string.h>
+#include "core.h"
 #include "errlog.h"
 #include "request.h"
 #include "ppdfile.h"
+
+static void _appendPJL(std::string& out, const char *fmt, ...)
+{
+    char stackBuf[256];
+    va_list ap, apCopy;
+
+    va_start(ap, fmt);
+    va_copy(apCopy, ap);
+    int needed = vsnprintf(stackBuf, sizeof(stackBuf), fmt, ap);
+    va_end(ap);
+    if (needed < 0) {
+        va_end(apCopy);
+        return;
+    }
+    if ((size_t)needed < sizeof(stackBuf)) {
+        out.append(stackBuf, (size_t)needed);
+        va_end(apCopy);
+        return;
+    }
+    char *heapBuf = new char[(size_t)needed + 1];
+    vsnprintf(heapBuf, (size_t)needed + 1, fmt, apCopy);
+    va_end(apCopy);
+    out.append(heapBuf, (size_t)needed);
+    delete[] heapBuf;
+}
 
 
 
@@ -193,124 +222,121 @@ bool Printer::sendPJLHeader(const Request& request,
     const char *reverse;
     struct tm *timeinfo;
     time_t timestamp;
+    std::string header;
 
     time(&timestamp);
     timeinfo = localtime(&timestamp);
 
-    printf("%s", _beginPJL);
+    _appendPJL(header, "%s", _beginPJL);
 
     if (0x15 == compression) {
-        printf("@PJL COMMENT USERNAME=\"Username: %s\"\n", request.userName());
-        printf("@PJL COMMENT DOCNAME=\"%s\"\n", request.jobTitle());
-        printf("@PJL JOB NAME=\"%s\"\n", request.jobTitle());
+        _appendPJL(header, "@PJL COMMENT USERNAME=\"Username: %s\"\n", request.userName());
+        _appendPJL(header, "@PJL COMMENT DOCNAME=\"%s\"\n", request.jobTitle());
+        _appendPJL(header, "@PJL JOB NAME=\"%s\"\n", request.jobTitle());
     }
 
     // Information about the job
-    printf("@PJL DEFAULT SERVICEDATE=%04u%02u%02u\n", 1900+timeinfo->tm_year,
+    _appendPJL(header, "@PJL DEFAULT SERVICEDATE=%04u%02u%02u\n", 1900+timeinfo->tm_year,
         timeinfo->tm_mon+1, timeinfo->tm_mday);
-    printf("@PJL SET USERNAME=\"%s\"\n", request.userName());
-    printf("@PJL SET JOBNAME=\"%s\"\n", request.jobTitle());
+    _appendPJL(header, "@PJL SET USERNAME=\"%s\"\n", request.userName());
+    _appendPJL(header, "@PJL SET JOBNAME=\"%s\"\n", request.jobTitle());
 
     if (0x15 == compression)
-        printf("@PJL SET MULTIBINMODE=%s\n", "PRINTERDEFAULT");
+        _appendPJL(header, "@PJL SET MULTIBINMODE=%s\n", "PRINTERDEFAULT");
 
    // Set some printer options
     if (!request.ppd()->get("EconoMode").isNull() && 
         request.ppd()->get("EconoMode") != "0")
-        printf("@PJL SET ECONOMODE=%s\n", (const char *)request.ppd()->
+        _appendPJL(header, "@PJL SET ECONOMODE=%s\n", (const char *)request.ppd()->
                 get("EconoMode"));
     if (!request.ppd()->get("PowerSave").isNull()) {
         if (request.ppd()->get("PowerSave") != "False") {
-            printf("@PJL DEFAULT POWERSAVE=ON\n");
-            printf("@PJL DEFAULT POWERSAVETIME=%s\n",
+            _appendPJL(header, "@PJL DEFAULT POWERSAVE=ON\n");
+            _appendPJL(header, "@PJL DEFAULT POWERSAVETIME=%s\n",
                 (const char *)request.ppd()->get("PowerSave"));
         } else
-            printf("@PJL DEFAULT POWERSAVE=OFF\n");
+            _appendPJL(header, "@PJL DEFAULT POWERSAVE=OFF\n");
     }
 
     if (request.ppd()->get("JamRecovery").isTrue())
-        printf("@PJL SET JAMRECOVERY=ON\n");
+        _appendPJL(header, "@PJL SET JAMRECOVERY=ON\n");
     else
-        printf("@PJL SET JAMRECOVERY=OFF\n");
+        _appendPJL(header, "@PJL SET JAMRECOVERY=OFF\n");
     if (request.printer()->color()) {
         if (!strcasecmp(request.ppd()->get("ColorModel"), "CMYK"))
-            printf("@PJL SET COLORMODE=COLOR\n");
+            _appendPJL(header, "@PJL SET COLORMODE=COLOR\n");
         else
-            printf("@PJL SET COLORMODE=MONO\n");
+            _appendPJL(header, "@PJL SET COLORMODE=MONO\n");
     }
 
     if (0x15 == compression) {
-        printf("@PJL SET RESOLUTION=%lu\n", yResolution);
+        _appendPJL(header, "@PJL SET RESOLUTION=%lu\n", yResolution);
         if ((600 == xResolution) && (600 == yResolution))
-            printf("@PJL SET IMAGEQUALITY=0\n");
+            _appendPJL(header, "@PJL SET IMAGEQUALITY=0\n");
         if ((1200 == xResolution) && (600 == yResolution))
-            printf("@PJL SET IMAGEQUALITY=1\n");
-        printf("@PJL SET RGBCOLOR=%s\n", "STANDARD");
+            _appendPJL(header, "@PJL SET IMAGEQUALITY=1\n");
+        _appendPJL(header, "@PJL SET RGBCOLOR=%s\n", "STANDARD");
     }
 
     // Information about the duplex
     reverse = request.reverseDuplex() ? "REVERSE_" : "";
     switch (request.duplex()) {
         case Request::Simplex:
-            printf("@PJL SET DUPLEX=OFF\n");
+            _appendPJL(header, "@PJL SET DUPLEX=OFF\n");
             break;
         case Request::LongEdge:
-            printf("@PJL SET DUPLEX=ON\n");
-            printf("@PJL SET BINDING=%sLONGEDGE\n", reverse);
+            _appendPJL(header, "@PJL SET DUPLEX=ON\n");
+            _appendPJL(header, "@PJL SET BINDING=%sLONGEDGE\n", reverse);
             break;
         case Request::ShortEdge:
-            printf("@PJL SET DUPLEX=ON\n");
-            printf("@PJL SET BINDING=%sSHORTEDGE\n", reverse);
+            _appendPJL(header, "@PJL SET DUPLEX=ON\n");
+            _appendPJL(header, "@PJL SET BINDING=%sSHORTEDGE\n", reverse);
             break;
         case Request::ManualLongEdge:
-            printf("@PJL SET DUPLEX=MANUAL\n");
-            printf("@PJL SET BINDING=LONGEDGE\n");
+            _appendPJL(header, "@PJL SET DUPLEX=MANUAL\n");
+            _appendPJL(header, "@PJL SET BINDING=LONGEDGE\n");
             break;
         case Request::ManualShortEdge:
-            printf("@PJL SET DUPLEX=MANUAL\n");
-            printf("@PJL SET BINDING=SHORTEDGE\n");
+            _appendPJL(header, "@PJL SET DUPLEX=MANUAL\n");
+            _appendPJL(header, "@PJL SET BINDING=SHORTEDGE\n");
             break;
     }
  
     // Set some job options
     if (request.ppd()->get("MediaType").isNull())
-        printf("@PJL SET PAPERTYPE=OFF\n");
+        _appendPJL(header, "@PJL SET PAPERTYPE=OFF\n");
     else
-        printf("@PJL SET PAPERTYPE=%s\n", (const char *)request.ppd()->
+        _appendPJL(header, "@PJL SET PAPERTYPE=%s\n", (const char *)request.ppd()->
                 get("MediaType"));
     if (request.ppd()->get("Altitude").isNull())
-        printf("@PJL SET ALTITUDE=LOW\n");
+        _appendPJL(header, "@PJL SET ALTITUDE=LOW\n");
     else
-        printf("@PJL SET ALTITUDE=%s\n", (const char *)request.ppd()->
+        _appendPJL(header, "@PJL SET ALTITUDE=%s\n", (const char *)request.ppd()->
                 get("Altitude"));
     if (request.ppd()->get("TonerDensity").isNull())
-        printf("@PJL SET DENSITY=3\n");
+        _appendPJL(header, "@PJL SET DENSITY=3\n");
     else
-        printf("@PJL SET DENSITY=%s\n", (const char *)request.ppd()->
+        _appendPJL(header, "@PJL SET DENSITY=%s\n", (const char *)request.ppd()->
                 get("TonerDensity"));
     if (request.ppd()->get("SRTMode").isNull())
-        printf("@PJL SET RET=NORMAL\n");
+        _appendPJL(header, "@PJL SET RET=NORMAL\n");
     else
-        printf("@PJL SET RET=%s\n", (const char *)request.ppd()->
+        _appendPJL(header, "@PJL SET RET=%s\n", (const char *)request.ppd()->
                 get("SRTMode"));
 
     if (0x15 == compression) {
-        printf("@PJL SET BANNERSHEET=%s\n", "OFF");
-        printf("@PJL SET TIMESTAMP=%s\n", "OFF");
+        _appendPJL(header, "@PJL SET BANNERSHEET=%s\n", "OFF");
+        _appendPJL(header, "@PJL SET TIMESTAMP=%s\n", "OFF");
     }
 
-    printf("@PJL ENTER LANGUAGE = QPDL\n");
-    fflush(stdout);
+    _appendPJL(header, "@PJL ENTER LANGUAGE = QPDL\n");
 
-    return true;
+    return writeOutput(header.data(), header.size());
 }
 
 bool Printer::sendPJLFooter(const Request& request) const
 {
-    printf("%s", _endPJL);
-    fflush(stdout);
-
-    return true;
+    return writeOutput(_endPJL, strlen(_endPJL), jobCanceled != 0);
 }
 
 /* vim: set expandtab tabstop=4 shiftwidth=4 smarttab tw=80 cin enc=utf8: */

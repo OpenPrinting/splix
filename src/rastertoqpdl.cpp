@@ -19,9 +19,12 @@
  * 
  */
 #include <errno.h>
+#include <signal.h>
 #include <stdlib.h>
+#include <string.h>
 #include <cups/ppd.h>
 #include <cups/cups.h>
+#include "core.h"
 #include "cache.h"
 #include "errlog.h"
 #include "version.h"
@@ -30,9 +33,16 @@
 #include "rendering.h"
 #include "options.h"
 
+static void _cancelJob(int sig)
+{
+    (void)sig;
+    jobCanceled = 1;
+}
+
 int main(int argc, char **argv)
 {
     const char *jobid, *user, *title, *options, *ppdFile, *file;
+    struct sigaction action;
     unsigned long copies;
     Request request;
     PPDFile ppd;
@@ -44,6 +54,15 @@ int main(int argc, char **argv)
             "[file]\n"), argv[0]);
         return 1;
     }
+
+    // Catch SIGTERM to cancel the job cleanly and ignore SIGPIPE so cleanup
+    // still runs if the output pipe closes
+    memset(&action, 0, sizeof(action));
+    action.sa_handler = _cancelJob;
+    sigemptyset(&action.sa_mask);
+    sigaction(SIGTERM, &action, NULL);
+    action.sa_handler = SIG_IGN;
+    sigaction(SIGPIPE, &action, NULL);
     jobid = argv[1];
     user = argv[2];
     title = argv[3];
@@ -74,6 +93,9 @@ int main(int argc, char **argv)
     // Load the request
     if (!request.loadRequest(&ppd, jobid, user, title, copies))
         return 2;
+
+    if (jobCanceled)
+        return 0;
 
 #ifndef DISABLE_THREADS
     if (!initializeCache())

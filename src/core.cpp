@@ -19,6 +19,86 @@
  * 
  */
 #include "core.h"
+#include <errno.h>
+#include <limits.h>
+#include <poll.h>
+#include <unistd.h>
+#include "errlog.h"
+
+#ifndef PIPE_BUF
+#define PIPE_BUF 512
+#endif
+
+volatile sig_atomic_t jobCanceled = 0;
+volatile sig_atomic_t outputBroken = 0;
+
+bool writeOutput(const void *buf, size_t size, bool bestEffort)
+{
+    const unsigned char *p = (const unsigned char *)buf;
+
+    while (size > 0) {
+        if (!bestEffort && jobStopped())
+            return false;
+
+        struct pollfd pfd;
+        pfd.fd = STDOUT_FILENO;
+        pfd.events = POLLOUT;
+        pfd.revents = 0;
+
+        int ret = poll(&pfd, 1, 100);
+        if (ret == 0) {
+            if (bestEffort)
+                return false;
+            continue;
+        }
+        if (ret < 0) {
+            if (errno == EINTR) {
+                if (bestEffort)
+                    return false;
+                continue;
+            }
+            outputBroken = 1;
+            if (!bestEffort && !jobCanceled)
+                ERRORMSG(_("Error while sending data to the printer (%u)"),
+                    errno);
+            return false;
+        }
+        if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+            outputBroken = 1;
+            if (!bestEffort && !jobCanceled)
+                ERRORMSG(_("Error while sending data to the printer (%u)"),
+                    (pfd.revents & POLLNVAL) ? EBADF : EPIPE);
+            return false;
+        }
+        if (!(pfd.revents & POLLOUT))
+            continue;
+
+        size_t chunk = size > PIPE_BUF ? PIPE_BUF : size;
+        ssize_t written = write(STDOUT_FILENO, p, chunk);
+        if (written < 0) {
+            if (errno == EINTR) {
+                if (bestEffort)
+                    return false;
+                continue;
+            }
+            outputBroken = 1;
+            if (!bestEffort && !jobCanceled)
+                ERRORMSG(_("Error while sending data to the printer (%u)"),
+                    errno);
+            return false;
+        }
+        if (written == 0) {
+            outputBroken = 1;
+            if (!bestEffort && !jobCanceled)
+                ERRORMSG(_("Error while sending data to the printer (%u)"),
+                    errno);
+            return false;
+        }
+        p += written;
+        size -= written;
+    }
+    return true;
+}
 
 /* vim: set expandtab tabstop=4 shiftwidth=4 smarttab tw=80 cin enc=utf8: */
 

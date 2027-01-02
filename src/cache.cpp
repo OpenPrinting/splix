@@ -25,6 +25,8 @@
 #include <unistd.h>
 #include <string.h>
 #include <errno.h>
+#include <signal.h>
+#include "core.h"
 #include "page.h"
 #include "errlog.h"
 #include "semaphore.h"
@@ -204,7 +206,7 @@ static void* _cacheControllerThread(void *_exitVar)
     bool whatToDo = true;
 
     DEBUGMSG(_("Cache controller thread loaded and is waiting for a job"));
-    while (!(*needToExit)) {
+    while (!(*needToExit) && !jobStopped()) {
         bool preloadPage = false;
 
         // Waiting for a job
@@ -225,7 +227,7 @@ static void* _cacheControllerThread(void *_exitVar)
 #endif /* DUMP_CACHE */
 
         // Does the thread needs to exit?
-        if (*needToExit)
+        if (*needToExit || jobStopped())
             break;
 
 
@@ -325,9 +327,20 @@ static void* _cacheControllerThread(void *_exitVar)
  */
 bool initializeCache()
 {
+    sigset_t termSet, oldSet;
+    int err;
+
+    // Block SIGTERM in the cache controller thread so signals are handled
+    // by the main thread
+    sigemptyset(&termSet);
+    sigaddset(&termSet, SIGTERM);
+    pthread_sigmask(SIG_BLOCK, &termSet, &oldSet);
+
     // Load the cache controller thread
-    if (pthread_create(&_cacheThread, NULL, _cacheControllerThread, 
-        (void *)&_stopCacheControllerThread)) {
+    err = pthread_create(&_cacheThread, NULL, _cacheControllerThread, 
+        (void *)&_stopCacheControllerThread);
+    pthread_sigmask(SIG_SETMASK, &oldSet, NULL);
+    if (err) {
         ERRORMSG(_("Cannot load the cache controller thread. Operation "
             "aborted."));
         return false;
@@ -351,15 +364,28 @@ bool uninitializeCache()
         res = false;
     }
  
+    // Free any pages still queued in the waiting list
+    while (_waitingList) {
+        CacheEntry *next = _waitingList->next();
+        delete _waitingList->page();
+        delete _waitingList;
+        _waitingList = next;
+    }
+    _lastWaitingList = NULL;
+
     // Check if all pages has been read. Otherwise free them
     for (unsigned long i=0; i < _maxPagesInTable; i++) {
         if (_pages[i]) {
-            ERRORMSG(_("Cache: page %lu hasn't be used!"), i+1);
+            if (!jobStopped())
+                ERRORMSG(_("Cache: page %lu hasn't be used!"), i+1);
             delete _pages[i]->page();
             delete _pages[i];
+            _pages[i] = NULL;
         }
     }
     delete[] _pages;
+    _pages = NULL;
+    _maxPagesInTable = 0;
 
     return res;
 }
@@ -403,6 +429,8 @@ Page* getNextPage()
     Page *page;
 
     // Get the next page number
+    if (jobStopped())
+        return NULL;
     switch (_policy) {
         case EveryPagesIncreasing:
             nr = _lastPageRequested + 1;
@@ -427,7 +455,7 @@ Page* getNextPage()
         _pagesInMemory, CACHESIZE);
 
     // Wait for the page
-    while (nr && (!_numberOfPages || _numberOfPages >= nr)) {
+    while (nr && !jobCanceled && (!_numberOfPages || _numberOfPages >= nr)) {
         {
             _pageTableLock.lock();
             if (_maxPagesInTable >= nr && _pages[nr - 1] && 
@@ -452,7 +480,8 @@ Page* getNextPage()
             _pageRequested = nr;
             _pageTableLock.unlock();
         }
-        _pageAvailable--;
+        if (!_pageAvailable.wait(jobCanceled))
+            break;
     };
 
     // Extract the page instance
@@ -467,6 +496,11 @@ Page* getNextPage()
     if (!notUnregister)
         _pagesInMemory--;
     _work++;
+
+    if (jobCanceled) {
+        delete page;
+        return NULL;
+    }
 
     return page;
 }
@@ -485,8 +519,14 @@ void setCachePolicy(CachePolicy policy)
     if (policy == EveryPagesIncreasing || policy == OddIncreasing)
         _lastPageRequested = 0;
     else {
-        while (!_numberOfPages)
-            _pageAvailable--;
+        while (!_numberOfPages && !jobCanceled) {
+            if (!_pageAvailable.wait(jobCanceled))
+                break;
+        }
+        if (jobCanceled) {
+            _lastPageRequested = 0;
+            return;
+        }
         _lastPageRequested = (_numberOfPages & ~0x1) + 2;
     }
 }
@@ -501,6 +541,12 @@ void setNumberOfPages(unsigned long nr)
 {
     _numberOfPages = nr;
     _pageAvailable++;
+}
+
+void cancelCache()
+{
+    _pageAvailable++;
+    _work++;
 }
 
 
@@ -520,7 +566,8 @@ CacheEntry::CacheEntry(Page* page)
 CacheEntry::~CacheEntry()
 {
     if (_tempFile) {
-        ERRORMSG(_("Destroy a cache entry which is still swapped on disk."));
+        if (!jobStopped())
+            ERRORMSG(_("Destroy a cache entry which is still swapped on disk."));
         unlink(_tempFile);
         delete[] _tempFile;
     }

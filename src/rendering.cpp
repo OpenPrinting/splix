@@ -19,6 +19,7 @@
  * 
  */
 #include "rendering.h"
+#include "core.h"
 #include "qpdl.h"
 #include "page.h"
 #include "cache.h"
@@ -31,6 +32,7 @@
 
 #ifndef DISABLE_THREADS
 #include <pthread.h>
+#include <signal.h>
 #include "semaphore.h"
 
 static Document document;
@@ -57,7 +59,8 @@ static void *_compressPage(void* data)
             _lock.unlock();
         }
         if (!page) {
-            setNumberOfPages(document.numberOfPages());
+            if (!jobStopped())
+                setNumberOfPages(document.numberOfPages());
             break;
         }
 
@@ -72,6 +75,10 @@ static void *_compressPage(void* data)
 #endif /* DISABLE_BLACKOPTIM */
 
         // Compress the page
+        if (jobStopped()) {
+            delete page;
+            break;
+        }
         if (compressPage(*request, page)) {
             DEBUGMSG(_("Page %lu has been compressed and is ready for "
                 "rendering"), page->pageNr());
@@ -81,8 +88,15 @@ static void *_compressPage(void* data)
             page->setEmpty();
             _returnState = false;
         }
+        if (jobStopped()) {
+            delete page;
+            break;
+        }
         registerPage(page);
     } while (page);
+
+    if (jobStopped())
+        cancelCache();
 
     DEBUGMSG(_("Compression thread: work done. See ya"));
 
@@ -92,23 +106,38 @@ static void *_compressPage(void* data)
 bool render(Request& request)
 {
     bool manualDuplex=false, checkLastPage=false, lastPage=false;
+    bool pjlHeaderSent=false, renderInterrupted=false;
     pthread_t threads[THREADS];
+    sigset_t termSet, oldSet;
     Page *page;
+
+    if (jobCanceled)
+        return true;
 
     // Load the document
     if (!document.load(request)) {
+        if (jobCanceled)
+            return true;
         ERRORMSG(_("Error while rendering the request. Check the previous "
             "message"));
         return false;
     }
 
+    // Block SIGTERM in compression threads so signals are delivered to the
+    // main thread
+    sigemptyset(&termSet);
+    sigaddset(&termSet, SIGTERM);
+    pthread_sigmask(SIG_BLOCK, &termSet, &oldSet);
+
     // Load the compression threads
     for (unsigned int i=0; i < THREADS; i++) {
         if (pthread_create(&threads[i], NULL, _compressPage, (void*)&request)) {
+            pthread_sigmask(SIG_SETMASK, &oldSet, NULL);
             ERRORMSG(_("Cannot load compression threads. Operation aborted."));
             return false;
         }
     }
+    pthread_sigmask(SIG_SETMASK, &oldSet, NULL);
 
     // Prepare the manual duplex
     if (request.duplex() == Request::ManualLongEdge || 
@@ -125,23 +154,44 @@ bool render(Request& request)
      */
     page = getNextPage();
 
-    // Prevent troubles if the last page is an odd page (in manual duplex mode)
-    if (manualDuplex && document.numberOfPages() % 2)
-        checkLastPage = true;
+    if (!jobStopped()) {
+        // Prevent troubles if the last page is an odd page (in manual duplex mode)
+        if (manualDuplex && document.numberOfPages() % 2)
+            checkLastPage = true;
 
-    // Send the PJL Header
-    if (page)
-        request.printer()->sendPJLHeader(request, page->compression(),
-                             page->xResolution(), page->yResolution() );
-    else
-        request.printer()->sendPJLHeader(request, 0, 0, 0);
+        // Send the PJL Header
+        bool headerOk;
+        if (page)
+            headerOk = request.printer()->sendPJLHeader(request,
+                page->compression(), page->xResolution(), page->yResolution());
+        else
+            headerOk = request.printer()->sendPJLHeader(request, 0, 0, 0);
+        if (headerOk) {
+            pjlHeaderSent = true;
+        } else {
+            if (!jobCanceled)
+                _returnState = false;
+            if (outputBroken)
+                cancelCache();
+        }
+    }
 
     // Render the whole document
-    while (page) {
+    while (page && pjlHeaderSent && !jobStopped()) {
         if (checkLastPage && document.numberOfPages() == page->pageNr())
             lastPage = true;
         if (!page->isEmpty()) {
             if (!renderPage(request, page, lastPage)) {
+                if (jobCanceled) {
+                    renderInterrupted = true;
+                    break;
+                }
+                if (outputBroken) {
+                    renderInterrupted = true;
+                    _returnState = false;
+                    cancelCache();
+                    break;
+                }
                 ERRORMSG(_("Error while rendering the page. Check the previous "
                     "message. Trying to print the other pages."));
                 _returnState = false;
@@ -151,9 +201,13 @@ bool render(Request& request)
         delete page;
         page = getNextPage();
     }
+    delete page;
 
     // Send the PJL footer
-    request.printer()->sendPJLFooter(request);
+    if (pjlHeaderSent && !renderInterrupted && !outputBroken) {
+        if (!request.printer()->sendPJLFooter(request) && !jobCanceled)
+            _returnState = false;
+    }
 
     // Wait for threads to be finished
     for (unsigned int i=0; i < THREADS; i++) {
@@ -161,6 +215,11 @@ bool render(Request& request)
 
         if (pthread_join(threads[i], &result))
             ERRORMSG(_("An error occurred while waiting the end of a thread"));
+    }
+
+    if (jobCanceled) {
+        DEBUGMSG(_("Job canceled"));
+        return true;
     }
 
     return _returnState;
@@ -171,11 +230,17 @@ bool render(Request& request)
 
 bool render(Request& request)
 {
+    bool pjlHeaderSent = false, renderInterrupted = false, ok = true;
     Document document;
     Page* page;
 
+    if (jobCanceled)
+        return true;
+
     // Load the document
     if (!document.load(request)) {
+        if (jobCanceled)
+            return true;
         ERRORMSG(_("Error while rendering the request. Check the previous "
             "message"));
         return false;
@@ -184,22 +249,41 @@ bool render(Request& request)
     // Get first Page
     page = document.getNextRawPage(request);
 
-    // Send the PJL Header
-    if (page)
-        request.printer()->sendPJLHeader(request, page->compression(),
-                             page->xResolution(), page->yResolution() );
-    else
-        request.printer()->sendPJLHeader(request, 0, 0, 0);
+    if (!jobStopped()) {
+        // Send the PJL Header
+        bool headerOk;
+        if (page)
+            headerOk = request.printer()->sendPJLHeader(request,
+                page->compression(), page->xResolution(), page->yResolution());
+        else
+            headerOk = request.printer()->sendPJLHeader(request, 0, 0, 0);
+        if (headerOk)
+            pjlHeaderSent = true;
+        else if (!jobCanceled)
+            ok = false;
+    }
 
     // Send each page
-    while (page) {
+    while (page && pjlHeaderSent && !jobStopped()) {
 #ifndef DISABLE_BLACKOPTIM
         applyBlackOptimization(page);
 #endif /* DISABLE_BLACKOPTIM */
         if (compressPage(request, page)) {
-            if (!renderPage(request, page))
+            if (jobCanceled)
+                break;
+            if (!renderPage(request, page)) {
+                if (jobCanceled) {
+                    renderInterrupted = true;
+                    break;
+                }
+                if (outputBroken) {
+                    renderInterrupted = true;
+                    ok = false;
+                    break;
+                }
                 ERRORMSG(_("Error while rendering the page. Check the previous "
                             "message. Trying to print the other pages."));
+            }
         } else
             ERRORMSG(_("Error while compressing the page. Check the previous "
                 "message. Trying to print the other pages."));
@@ -207,11 +291,20 @@ bool render(Request& request)
         delete page;
         page = document.getNextRawPage(request);
     }
+    delete page;
 
     // Send the PJL footer
-    request.printer()->sendPJLFooter(request);
+    if (pjlHeaderSent && !renderInterrupted && !outputBroken) {
+        if (!request.printer()->sendPJLFooter(request) && !jobCanceled)
+            ok = false;
+    }
 
-    return true;
+    if (jobCanceled) {
+        DEBUGMSG(_("Job canceled"));
+        return true;
+    }
+
+    return ok;
 }
 
 #endif /* DISABLE_THREADS */

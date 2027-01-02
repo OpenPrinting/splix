@@ -24,6 +24,7 @@
 #ifndef DISABLE_THREADS
 
 #include <pthread.h>
+#include <signal.h>
 
 /**
  * @brief This class provides the semaphore mechanism.
@@ -67,6 +68,12 @@ class Semaphore {
          * Decrement the semaphore.
          */
         Semaphore&              operator --(int);
+        /**
+         * Decrement the semaphore unless canceled becomes non-zero.
+         * @param canceled cancellation flag checked while waiting
+         * @return TRUE if the semaphore was decremented, FALSE if canceled.
+         */
+        bool                    wait(const volatile sig_atomic_t& canceled);
         /**
          * Increment the semaphore.
          */
